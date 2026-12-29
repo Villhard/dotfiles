@@ -25,7 +25,7 @@ fi
 
 echo "=== 2. chezmoi ==="
 if command -v chezmoi >/dev/null 2>&1; then
-  status=$(chezmoi status --exclude=externals 2>/dev/null || true)
+  status=$(chezmoi status --exclude=externals,scripts 2>/dev/null || true)
   if [[ -z "$status" ]]; then
     ok "no drift"
   else
