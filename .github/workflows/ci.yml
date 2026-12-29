@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
   pull_request:
 
 jobs:
@@ -20,11 +19,30 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install chezmoi
-        run: brew install chezmoi
-      - name: Dry-run chezmoi init & apply in CI mode
+      - name: Install chezmoi, restic, gitleaks and uv
+        run: brew install chezmoi restic gitleaks uv
+      - name: Apply chezmoi configuration in CI mode
         env:
           CI: "true"
         run: |
           chezmoi init --source="$GITHUB_WORKSPACE" --apply --verbose
-          zsh -n ~/.zshenv ~/.zprofile ~/.zshrc
+          for file in ~/.zshenv ~/.zprofile ~/.zshrc; do
+            zsh -fn "$file"
+          done
+      - name: Verify chezmoi apply is idempotent
+        env:
+          CI: "true"
+        run: |
+          chezmoi apply --source="$GITHUB_WORKSPACE" --verbose
+          status="$(chezmoi status --exclude=externals,scripts)"
+          if [[ -n "$status" ]]; then
+            echo "chezmoi status is not empty after re-apply:" >&2
+            echo "$status" >&2
+            exit 1
+          fi
+      - name: Run regression tests
+        run: |
+          bash tests/backup-mac.sh
+          bash tests/gitleaks-hooks.sh
+          bash tests/dotfiles-doctor.sh
+          python3 -B -m unittest discover -s tests -v
