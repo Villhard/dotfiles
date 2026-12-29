@@ -1,0 +1,42 @@
+# ── PATH и менеджеры пакетов ──
+# Функция определена здесь, потому что .zshenv читает любой zsh: интерактивный,
+# login, `zsh -c` из скрипта, cron, launchd, agterm `session new --command`.
+# Раньше эти строки жили в .zshrc, который неинтерактивные шеллы не читают,
+# и оттуда не находились gh, rg, delta и остальное из brew.
+#
+# Вызывается дважды: тут и в ~/.zprofile. Второй вызов обязателен - между ними
+# macOS запускает /etc/zprofile с path_helper, который перестраивает PATH и
+# уводит /opt/homebrew/bin ниже /usr/bin. `typeset -U` снимает дубли.
+_dotfiles_path_setup() {
+  # uv
+  export PATH="$HOME/.local/bin:$PATH"
+
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [[ -x /usr/local/bin/brew ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  elif command -v brew >/dev/null 2>&1; then
+    eval "$(brew shellenv)"
+  fi
+
+  # libpq (keg-only): psql, pg_dump, pg_restore в интерактивных и неинтерактивных шеллах.
+  if [[ -d /opt/homebrew/opt/libpq/bin ]]; then
+    export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
+  fi
+
+  # mise: шимам не нужен precmd-хук, поэтому они работают и неинтерактивно.
+  # Интерактивный `mise activate zsh` из .zshrc перекрывает их своими путями.
+  if command -v mise >/dev/null 2>&1; then
+    eval "$(mise activate zsh --shims)"
+  fi
+
+  typeset -gU path PATH
+}
+
+_dotfiles_path_setup
+
+# BrowserSkill: daemon не обновляет себя сам, обновление вручную через `bsk update`
+export BSK_AUTO_UPDATE=off
+
+# Local secrets synced from Bitwarden via `secrets-sync` (0600, never committed to git)
+[[ -f "$HOME/.config/secrets/env" ]] && source "$HOME/.config/secrets/env"

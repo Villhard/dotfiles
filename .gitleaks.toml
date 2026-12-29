@@ -1,0 +1,25 @@
+title = "dotfiles gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hardcoded-mac-home"
+description = "Hardcoded personal macOS home directory path"
+regex = '''/Users/willhard\b'''
+  [[rules.allowlists]]
+  paths = ['''\.gitleaks\.toml$''']
+
+[[rules]]
+id = "non-loopback-ipv4"
+description = "Non-loopback IPv4 address"
+regex = '''\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b'''
+  [[rules.allowlists]]
+  regexes = ['''^127\.0\.0\.1$''', '''^0\.0\.0\.0$''']
+  [[rules.allowlists]]
+  paths = ['''\.gitleaks\.toml$''']
+
+[[rules]]
+id = "hardware-serial"
+description = "Device serialNumber field"
+regex = '''"serialNumber"\s*:\s*"[^"]+"'''

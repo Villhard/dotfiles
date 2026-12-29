@@ -1,0 +1,389 @@
+# Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
+# Initialization code that may require console input (password prompts, [y/n]
+# confirmations, etc.) must go above this block; everything else may go below.
+# Powerlevel10k's instant prompt can redirect stdin/stdout during startup.
+_zshrc_has_tty=0
+[[ -t 0 && -t 1 ]] && _zshrc_has_tty=1
+if (( _zshrc_has_tty )) && [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+# ── oh-my-zsh ──
+export ZSH="$HOME/.oh-my-zsh"
+# Login shells used by apps and launchd need exports, not a terminal prompt.
+ZSH_THEME=""
+if (( _zshrc_has_tty )); then
+  ZSH_THEME="powerlevel10k/powerlevel10k"
+fi
+
+plugins=(
+	git
+	zsh-autosuggestions
+	fzf-tab
+)
+
+source $ZSH/oh-my-zsh.sh
+
+# ── PATH & package managers ──
+# brew shellenv, mise shims и путь LM Studio живут в ~/.zprofile: .zshrc не
+# читают неинтерактивные шеллы, и PATH там расходился с интерактивным.
+# Здесь остаётся только интерактивный хук mise (переключение версий по каталогу).
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate zsh)"
+fi
+
+# ── prompt ──
+# To customize, run `p10k configure` or edit ~/.p10k.zsh.
+if [[ -n "$ZSH_THEME" && -f ~/.p10k.zsh ]]; then
+  source ~/.p10k.zsh
+fi
+
+# ── functions: proxy ──
+# proxy - route this terminal session through the proxy from ~/.config/proxy.env
+# usage: proxy on | proxy off | proxy
+proxy() {
+  case "$1" in
+    on)
+      if [ ! -r ~/.config/proxy.env ]; then
+        echo "❌ ~/.config/proxy.env not found" >&2
+        return 1
+      fi
+      . ~/.config/proxy.env
+      export http_proxy="$PROXY_URL"
+      export https_proxy="$PROXY_URL"
+      export all_proxy="$PROXY_URL"
+      echo "✅ Прокси ВКЛЮЧЕН"
+      ;;
+    off)
+      unset http_proxy https_proxy all_proxy
+      echo "❌ Прокси ВЫКЛЮЧЕН"
+      ;;
+    ""|status)
+      if [ -n "$http_proxy" ]; then
+        # strip scheme and credentials, leave host:port
+        local endpoint="${http_proxy#*://}"
+        echo "✅ Прокси ВКЛЮЧЕН -> ${endpoint##*@}"
+      else
+        echo "❌ Прокси ВЫКЛЮЧЕН"
+      fi
+      ;;
+    *) echo "usage: proxy on | proxy off | proxy"; return 1 ;;
+  esac
+}
+
+# meet - start a meeting recording: shows the active mic, then launches OBS with
+# recording already on. OBS follows the system default input live, so switching
+# headphones mid-recording only costs ~1s of mic audio.
+# A single active display is selected automatically; multiple displays prompt
+# for a monitor before recording. Running OBS keeps manual recording and setup.
+# usage: meet [--hide]   --hide: спрятать OBS из Dock/Cmd+Tab при этом запуске
+#                       (передаётся через MEET_HIDE=1, вернуть: Cmd+Shift+.)
+meet() {
+  local hide=false
+  while (( $# > 0 )); do
+    case "$1" in
+      --hide) hide=true ;;
+      -h|--help)
+        echo "usage: meet [--hide]"
+        echo "  --hide  спрятать OBS из Dock/Cmd+Tab при старте (вернуть: Cmd+Shift+.)"
+        return 0
+        ;;
+      *)
+        echo "Неизвестный аргумент: $1 (используйте: meet [--hide])" >&2
+        return 1
+        ;;
+    esac
+    shift
+  done
+
+  local audio_info mic="" out="" mic_builtin="false" audio_mismatch="false"
+  if audio_info=$("$HOME/.local/bin/audio-auto-default" --meet-info 2>/dev/null) && [[ -n "$audio_info" ]]; then
+    IFS=$'\t' read -r mic_builtin mic out audio_mismatch <<< "$audio_info"
+    echo "🎤 микрофон: ${mic:-не определён}"
+    echo "🔊 выход:    ${out:-не определён}"
+    if [[ "$audio_mismatch" == "true" ]]; then
+      echo "⚠️  Микрофон и выход на разных устройствах (BT vs встроенные) — проверьте наушники!" >&2
+    fi
+  else
+    echo "🎤 микрофон: не определён — проверьте вход по умолчанию в системных настройках"
+  fi
+
+  # macOS disables the internal mic in clamshell mode: it records digital silence.
+  if [[ "$mic_builtin" == "true" ]] && ioreg -r -k AppleClamshellState -d 4 2>/dev/null | grep -q '"AppleClamshellState" = Yes'; then
+    echo "⚠️  Крышка закрыта — встроенный микрофон отключён macOS, запишется тишина!" >&2
+    echo "    Наденьте AirPods (macOS переключит вход сам) или откройте крышку. OBS не запущен." >&2
+    return 1
+  fi
+
+  if pgrep -x OBS >/dev/null; then
+    echo "⚠️  OBS уже запущен — запись автоматически не начнётся, нажмите ⏺ в OBS"
+    echo "Монитор выберите в свойствах источника «macOS» перед записью."
+    if ! open -a OBS; then
+      echo "Не удалось активировать OBS." >&2
+      return 1
+    fi
+  else
+    local display_output
+    if ! display_output=$(swift - <<'SWIFTEOF'
+import CoreGraphics
+import ColorSync
+import Foundation
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+var count: UInt32 = 0
+let countError = CGGetActiveDisplayList(0, nil, &count)
+guard countError == .success else {
+    fail("Не удалось получить число дисплеев: \(countError.rawValue)")
+}
+guard count > 0 else { fail("Нет активных дисплеев.") }
+var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+let listError = CGGetActiveDisplayList(count, &displays, &count)
+guard listError == .success else {
+    fail("Не удалось получить дисплеи: \(listError.rawValue)")
+}
+guard count > 0 else { fail("Нет активных дисплеев.") }
+for display in displays.prefix(Int(count)) {
+    guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue(),
+          let uuidString = CFUUIDCreateString(nil, uuid) else {
+        fail("Не удалось получить UUID дисплея \(display).")
+    }
+    let kind = CGDisplayIsBuiltin(display) != 0 ? "Встроенный" : "Внешний"
+    let main = CGDisplayIsMain(display) != 0 ? ", основной" : ""
+    print("\(uuidString)\t\(kind), \(CGDisplayPixelsWide(display))x\(CGDisplayPixelsHigh(display))\(main)")
+}
+SWIFTEOF
+    ); then
+      echo "Не удалось перечислить активные дисплеи. OBS не запущен." >&2
+      return 1
+    fi
+    if [[ -z "$display_output" ]]; then
+      echo "Нет активных дисплеев. OBS не запущен." >&2
+      return 1
+    fi
+    local -a display_rows
+    display_rows=("${(@f)display_output}")
+    local choice=1 selected="" row uuid description
+    local -i i
+    if (( ${#display_rows} > 1 )); then
+      echo "Выберите монитор для записи:"
+      for (( i = 1; i <= ${#display_rows}; i++ )); do
+        row="${display_rows[i]}"
+        echo "$i) ${row#*$'\t'} — ${row%%$'\t'*}"
+      done
+      if [[ ! -t 0 ]]; then
+        echo "Несколько мониторов: нужен интерактивный выбор. OBS не запущен." >&2
+        return 1
+      fi
+      if ! read -r "choice?Номер монитора: "; then
+        echo "Выбор отменён. OBS не запущен." >&2
+        return 1
+      fi
+    fi
+    for (( i = 1; i <= ${#display_rows}; i++ )); do
+      if [[ "$choice" == "$i" ]]; then
+        selected="${display_rows[i]}"
+        break
+      fi
+    done
+    if [[ -z "$selected" ]]; then
+      echo "Выбор отменён: неверный номер монитора. OBS не запущен." >&2
+      return 1
+    fi
+    uuid="${selected%%$'\t'*}"
+    description="${selected#*$'\t'}"
+    echo "Монитор: $description — $uuid"
+    if ! python3 - "$uuid" <<'PYEOF'
+import configparser
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+display_uuid = sys.argv[1]
+temporary = None
+try:
+    base = Path.home() / "Library/Application Support/obs-studio"
+    config = configparser.ConfigParser(interpolation=None)
+    with (base / "user.ini").open(encoding="utf-8") as f:
+        config.read_file(f)
+    scene = config.get("Basic", "SceneCollectionFile", fallback="").strip()
+    if not scene:
+        raise ValueError("В user.ini не указана текущая коллекция SceneCollectionFile.")
+    if not scene.endswith(".json"):
+        scene += ".json"
+    path = base / "basic/scenes" / scene
+    with path.open(encoding="utf-8") as f:
+        data = json.load(f)
+    sources = [source for source in data.get("sources", [])
+               if source.get("name") == "macOS" and source.get("id") == "screen_capture"]
+    if len(sources) != 1:
+        raise ValueError('Ожидается ровно один источник name="macOS", id="screen_capture".')
+    settings = sources[0].setdefault("settings", {})
+    if settings.get("display_uuid") == display_uuid:
+        sys.exit(0)
+    settings["display_uuid"] = display_uuid
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=f".{path.name}.", delete=False) as f:
+        temporary = f.name
+        json.dump(data, f, indent=4, ensure_ascii=False)
+        f.write("\n")
+    running = subprocess.run(["pgrep", "-x", "OBS"], stdout=subprocess.DEVNULL)
+    if running.returncode != 1:
+        raise RuntimeError("OBS запущен или не удалось проверить его состояние перед записью настроек.")
+    os.replace(temporary, path)
+    temporary = None
+except Exception as error:
+    print(f"Не удалось настроить OBS: {error}", file=sys.stderr)
+    sys.exit(1)
+finally:
+    if temporary is not None:
+        os.unlink(temporary)
+PYEOF
+    then
+      echo "Запись отменена: настройки OBS не сохранены." >&2
+      return 1
+    fi
+    local -a open_cmd=(open)
+    [[ "$hide" == true ]] && open_cmd+=(--env MEET_HIDE=1)
+    open_cmd+=(-a OBS --args --startrecording)
+    if ! "${open_cmd[@]}"; then
+      echo "Не удалось запустить OBS." >&2
+      return 1
+    fi
+    if [[ "$hide" == true ]]; then
+      echo "⏺ OBS запущен с записью (~/Movies) и скрыт из Dock/Cmd+Tab — вернуть: Cmd+Shift+."
+    else
+      echo "⏺ OBS запущен с записью (~/Movies)"
+    fi
+  fi
+}
+
+# ── aliases ──
+# Must stay below the functions above: an alias defined earlier would expand
+# inside a function body at definition time.
+alias ls="eza"
+alias lgit="lazygit"
+alias cl="clear"
+alias vi='nvim'
+
+# ── fzf ──
+if (( _zshrc_has_tty )) && command -v brew >/dev/null 2>&1; then
+  fzf_shell_dir="$(brew --prefix 2>/dev/null)/opt/fzf/shell"
+  [[ -r "$fzf_shell_dir/completion.zsh" ]] && source "$fzf_shell_dir/completion.zsh"
+  if [[ -r "$fzf_shell_dir/key-bindings.zsh" ]]; then
+    source "$fzf_shell_dir/key-bindings.zsh"
+
+    # Remap: ctrl+f → find files, ctrl+g → go to directory
+    bindkey -r '^T'
+    bindkey -r '\ec'
+    bindkey '^F' fzf-file-widget
+    bindkey '^G' fzf-cd-widget
+  fi
+  unset fzf_shell_dir
+fi
+
+# fd respects .gitignore and skips .git/
+export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
+export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+export FZF_ALT_C_COMMAND='fd --type d --hidden --follow --exclude .git'
+# Mono theme: colors come from the terminal palette (base16 scheme), so they follow
+# mono-light/mono-dark. fzf's default "dark" scheme ignores a light background.
+FZF_MONO_COLORS='--color=16,fg:-1,bg:-1,fg+:-1:bold:reverse,bg+:-1,hl:-1:bold:underline,hl+:-1:bold:underline:reverse,info:8,border:8,separator:8,scrollbar:8,prompt:-1,pointer:-1,marker:3,spinner:8,header:8'
+export FZF_DEFAULT_OPTS="--height 60% --reverse --border --inline-info $FZF_MONO_COLORS"
+# fzf-tab drops FZF_DEFAULT_OPTS by default, so pass it the same colors.
+zstyle ':fzf-tab:*' fzf-flags "$FZF_MONO_COLORS"
+
+# Mono theme for eza (ls) and ripgrep; static files, see ~/Documents/notes/mono-theme.md.
+export EZA_CONFIG_DIR="$HOME/.config/eza"
+export RIPGREP_CONFIG_PATH="$HOME/.config/ripgrep/config"
+
+# ── zoxide ──
+if command -v zoxide >/dev/null 2>&1; then
+  export _ZO_DOCTOR=0
+  eval "$(zoxide init zsh)"
+fi
+
+# ffmpeg-full is keg-only; prefer it over the regular ffmpeg formula.
+export PATH="/opt/homebrew/opt/ffmpeg-full/bin:$PATH"
+
+# Mono theme for the command line, see ~/Documents/notes/mono-theme.md.
+# Commands blue (func), quoted strings green (string), reserved words grey (muted),
+# the rest plain. ANSI indexes, so the colors follow the terminal theme in both modes.
+typeset -A ZSH_HIGHLIGHT_STYLES
+ZSH_HIGHLIGHT_STYLES=(
+  arg0                            'fg=blue'
+  precommand                      'fg=blue'
+  autodirectory                   'fg=blue'
+  suffix-alias                    'fg=blue'
+  global-alias                    'none'
+  reserved-word                   'fg=8'
+  comment                         'fg=8'
+  single-quoted-argument          'fg=green'
+  double-quoted-argument          'fg=green'
+  dollar-quoted-argument          'fg=green'
+  rc-quote                        'fg=green'
+  dollar-double-quoted-argument   'fg=green'
+  back-double-quoted-argument     'fg=green'
+  back-dollar-quoted-argument     'fg=green'
+  globbing                        'none'
+  history-expansion               'none'
+  redirection                     'none'
+  command-substitution-delimiter  'none'
+  process-substitution-delimiter  'none'
+  back-quoted-argument-delimiter  'none'
+  unknown-token                   'fg=red'
+)
+
+# ── zsh-syntax-highlighting — must stay last, it wraps already-defined widgets ──
+[[ -r /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+
+# Disable CLI telemetry
+export DO_NOT_TRACK=1
+
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
+
+
+
+# >>> Magnitude CLI PATH >>>
+case "$PATH" in
+  "$HOME/.magnitude/bin"|"$HOME/.magnitude/bin":*) ;;
+  *) export PATH="$HOME/.magnitude/bin:$PATH" ;;
+esac
+# <<< Magnitude CLI PATH <<<
+
+# >>> antigravity-cleaner agy proxy >>>
+agy() {
+  if command -v agc >/dev/null 2>&1; then
+    AGC_AUTO_FALLBACK=1 agc cli "$@"
+  else
+    command agy "$@"
+  fi
+}
+# <<< antigravity-cleaner agy proxy <<<
+
+
+# Added by Antigravity CLI installer
+export PATH="$HOME/.local/bin:$PATH"
+export AGY_CLI_AUTO_COMPACT_OVERRIDE=75%
+
+# >>> grok installer >>>
+export PATH="$HOME/.grok/bin:$PATH"
+fpath=(~/.grok/completions/zsh $fpath)
+autoload -Uz compinit && compinit -C
+if [[ -s ~/.grok/completions/zsh/_gork ]] && (( ${+functions[compdef]} )); then autoload -Uz _gork && compdef _gork gork; fi
+# <<< grok installer <<<
+
+
+# Added by LM Studio CLI (lms)
+export PATH="$PATH:$HOME/.lmstudio/bin"
+# End of LM Studio CLI section
+
+
+# Blood toolchain
+export PATH="$HOME/.blood/bin:$PATH"

@@ -1,0 +1,46 @@
+{{- $proto := "https://github.com/" -}}
+{{- if .personal -}}
+{{-   $proto = "git@github.com:" -}}
+{{- end -}}
+
+[".config/nvim"]
+  type = "git-repo"
+  url = "{{ $proto }}Villhard/nvim.git"
+  refreshPeriod = "0"
+
+[".config/mono-theme"]
+  type = "git-repo"
+  url = "{{ $proto }}Villhard/mono-theme.git"
+  refreshPeriod = "0"
+
+[".oh-my-zsh"]
+  type = "git-repo"
+  url = "https://github.com/ohmyzsh/ohmyzsh.git"
+  refreshPeriod = "0"
+
+[".oh-my-zsh/custom/themes/powerlevel10k"]
+  type = "git-repo"
+  url = "https://github.com/romkatv/powerlevel10k.git"
+  refreshPeriod = "0"
+
+[".oh-my-zsh/custom/plugins/fzf-tab"]
+  type = "git-repo"
+  url = "https://github.com/Aloxaf/fzf-tab.git"
+  refreshPeriod = "0"
+
+[".oh-my-zsh/custom/plugins/zsh-autosuggestions"]
+  type = "git-repo"
+  url = "https://github.com/zsh-users/zsh-autosuggestions.git"
+  refreshPeriod = "0"
+{{- if .personal }}
+
+[".config/skillshare"]
+  type = "git-repo"
+  url = "git@github.com:Villhard/agent-harness.git"
+  refreshPeriod = "0"
+
+["Documents/notes"]
+  type = "git-repo"
+  url = "git@github.com:Villhard/notes.git"
+  refreshPeriod = "0"
+{{- end }}

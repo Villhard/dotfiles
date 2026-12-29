@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+MASON_RUFF="$HOME/.local/share/nvim/mason/bin/ruff"
+
+target_file=""
+expect_file=0
+for arg in "$@"; do
+  if [ "$expect_file" -eq 1 ]; then
+    target_file=$arg
+    expect_file=0
+    continue
+  fi
+  case "$arg" in
+    --)
+      break
+      ;;
+    --stdin-filename)
+      expect_file=1
+      ;;
+    --stdin-filename=*)
+      target_file=${arg#--stdin-filename=}
+      ;;
+  esac
+done
+
+if [ -n "$target_file" ]; then
+  case "$target_file" in
+    /*) ;;
+    *) target_file="$PWD/$target_file" ;;
+  esac
+  dir=$(dirname -- "$target_file")
+  if [ -d "$dir" ]; then
+    dir=$(CDPATH= cd -- "$dir" && pwd)
+  fi
+else
+  dir=$PWD
+fi
+
+while :; do
+  candidate="${dir%/}/.venv/bin/ruff"
+  # A broken project installation must fail visibly, just like a failing Ruff.
+  if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+    if [ ! -f "$candidate" ] || [ ! -x "$candidate" ] || [ "$candidate" -ef "$0" ]; then
+      printf 'project-ruff: invalid Ruff executable: %s\n' "$candidate" >&2
+      exit 126
+    fi
+    exec "$candidate" "$@"
+  fi
+  if [ -e "$dir/.git" ] || [ "$dir" = "/" ]; then
+    break
+  fi
+  dir=$(dirname -- "$dir")
+done
+
+exec "$MASON_RUFF" "$@"

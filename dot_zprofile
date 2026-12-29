@@ -1,0 +1,22 @@
+# The following lines were added by Docker Desktop to add commands to your PATH.
+export PATH="$PATH:$HOME/.docker/bin"
+# End of Docker Desktop section.
+
+# PATH собирает _dotfiles_path_setup из ~/.zshenv. Здесь тот же вызов повторно:
+# между .zshenv и этим файлом macOS выполняет /etc/zprofile с path_helper,
+# который перестраивает PATH и уводит /opt/homebrew/bin и mise-шимы
+# ниже /usr/bin. Без повторного вызова login-шелл берёт системные бинарники.
+if (( $+functions[_dotfiles_path_setup] )); then
+  _dotfiles_path_setup
+fi
+
+# >>> Magnitude CLI PATH >>>
+case ":$PATH:" in
+  *":$HOME/.magnitude/bin:"*) ;;
+  *) export PATH="$HOME/.magnitude/bin:$PATH" ;;
+esac
+# <<< Magnitude CLI PATH <<<
+
+# Added by OrbStack: command-line tools and integration
+# This won't be added again if you remove it.
+source ~/.orbstack/shell/init.zsh 2>/dev/null || :

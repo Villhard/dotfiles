@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Страховка: после дедлайна гасит все сессии Colab и снимает сам себя.
+D=$(cat "$HOME/.config/colab-safety/deadline" 2>/dev/null) || exit 0
+[ "$(date +%s)" -lt "$D" ] && exit 0
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+for i in 1 2 3; do colab stop --all && break; sleep 20; done
+echo "$(date) safety stop executed" >> "$HOME/Library/Logs/colab-safety.log"
+launchctl bootout "gui/$(id -u)/com.willhard.colab-safety" 2>/dev/null
+rm -f "$HOME/Library/LaunchAgents/com.willhard.colab-safety.plist" "$HOME/.config/colab-safety/deadline"

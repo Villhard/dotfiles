@@ -1,0 +1,12 @@
+{{- $isCI := env "CI" | not | not -}}
+{{- $personal := false -}}
+{{- if not $isCI -}}
+{{-   $personal = promptBoolOnce . "personal" "Clone personal private repos (agent-harness, notes)" false -}}
+{{- end -}}
+
+[add]
+  secrets = "error"
+
+[data]
+  ci = {{ $isCI }}
+  personal = {{ $personal }}

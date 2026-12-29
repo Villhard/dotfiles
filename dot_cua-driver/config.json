@@ -1,0 +1,19 @@
+{
+  "cursor": {
+    "badges": "minimal",
+    "float": false,
+    "halo": true,
+    "motion": {
+      "effects": {
+        "glow": false,
+        "magnet": false,
+        "ripple": true,
+        "squish": true,
+        "trail": true
+      },
+      "style": "signature_arc",
+      "timing": "native"
+    },
+    "rotate": "lean"
+  }
+}

@@ -1,0 +1,21 @@
+[user]
+	name = Victor Ryabov
+	email = victorwillhard@gmail.com
+
+[init]
+	defaultBranch = master
+
+[core]
+	editor = nvim
+
+[merge]
+	conflictstyle = zdiff3
+
+[diff]
+	colorMoved = default
+
+[fetch]
+	prune = true
+
+[pull]
+	ff = only

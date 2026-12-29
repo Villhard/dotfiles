@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Sort favorite models in the OpenCode model picker.
+
+Favorites live in ~/.local/state/opencode/model.json under the "favorite"
+key, and the /models picker shows them in that array order. This script
+sorts it by providerID, then modelID, leaving "recent" and "variant" as is.
+
+Usage: opencode-models-sort
+
+Run it after starring new models. If a TUI is open, restart it afterwards,
+otherwise it can overwrite the order from its in-memory state.
+"""
+
+import json
+import os
+import shutil
+import sys
+
+STATE = os.path.expanduser("~/.local/state/opencode/model.json")
+
+try:
+    with open(STATE) as f:
+        data = json.load(f)
+except FileNotFoundError:
+    sys.exit(f"нет файла: {STATE}")
+except json.JSONDecodeError as e:
+    sys.exit(f"{STATE}: невалидный JSON ({e}) — возможно, сменился формат state")
+
+favorites = data.get("favorite")
+if not favorites:
+    sys.exit("избранных нет, сортировать нечего")
+
+data["favorite"] = sorted(favorites, key=lambda m: (m["providerID"], m["modelID"]))
+
+tmp = STATE + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, separators=(",", ":"), ensure_ascii=False)
+
+shutil.copy2(STATE, STATE + ".bak")
+os.replace(tmp, STATE)
+
+for m in data["favorite"]:
+    print(f"{m['providerID']}/{m['modelID']}")
+print("отсортировано; если TUI открыт — перезапусти его")

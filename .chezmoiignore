@@ -1,0 +1,6 @@
+README.md
+Brewfile
+.gitleaks.toml
+.github
+.github/**
+.gitignore

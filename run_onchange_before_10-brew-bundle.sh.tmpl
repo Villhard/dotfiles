@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Brewfile hash: {{ include "Brewfile" | sha256sum }}
+set -euo pipefail
+
+{{- if .ci }}
+echo "CI mode: skipping brew bundle."
+exit 0
+{{- end }}
+
+if ! command -v brew >/dev/null 2>&1; then
+  echo "Homebrew not found; skipping brew bundle."
+  exit 0
+fi
+
+BREWFILE="{{ .chezmoi.sourceDir }}/Brewfile"
+if ! brew bundle check --file="$BREWFILE" --no-upgrade >/dev/null 2>&1; then
+  echo "Installing missing Homebrew packages from Brewfile..."
+  brew bundle install --file="$BREWFILE" --no-upgrade
+fi

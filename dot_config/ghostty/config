@@ -1,0 +1,34 @@
+# Font
+font-family = JetBrainsMono Nerd Font Mono
+font-size = 16
+font-feature = -calt
+font-feature = -liga
+font-feature = -dlig
+
+# Theme
+theme = light:mono-light,dark:mono-dark
+
+# Keep Mono palette colors intact (4.5 repaints keywords white)
+minimum-contrast = 1.1
+
+# Window
+window-padding-x = 24
+window-padding-y = 20
+window-padding-balance = true
+window-padding-color = extend
+window-decoration = auto
+macos-titlebar-style = tabs
+window-save-state = always
+
+# Cursor
+cursor-style = block
+cursor-style-blink = false
+shell-integration-features = cursor,sudo,title
+
+# Mouse
+copy-on-select = clipboard
+mouse-hide-while-typing = true
+
+# Misc
+confirm-close-surface = true
+macos-option-as-alt = true

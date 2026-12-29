@@ -1,0 +1,1106 @@
+#!/usr/bin/env bash
+# LLM на Google Colab -> http://127.0.0.1:8090/v1 (opencode/T3: colab/<alias>).
+# Неинтерактивный бэкенд для агента (скилл colab-llm в проекте Agents System):
+#   colab-llm models [--json]                                  # каталог моделей/профилей/фокусов
+#   colab-llm start --model M [--focus fast|cheap|any]         # занять лучшую доступную карту и поднять сервер
+#   colab-llm start --model M --upgrade --focus fast|cheap     # безопасно апгрейднуть живую сессию выше по focus_order
+#   colab-llm start --model M --profile P                      # то же на конкретной карте
+#   colab-llm start ... [--deadline S] [--no-wait] [--json]    # S — лимит повторных кругов (0 = один проход)
+#   colab-llm status [--json]                                  # режим, агент, сессия, health, баланс
+#   colab-llm stop                                             # остановить всё и снять автозапуск
+#   colab-llm stop-session                                     # остановить только сессию (агент остаётся)
+# Модели и профили — в ~/.config/colab-llm/catalog.json, логика выбора карт — здесь.
+set -u
+[ "${BASH_VERSINFO[0]:-0}" -ge 4 ] || { echo "нужен bash >= 4 (macOS: brew install bash)" >&2; exit 2; }
+
+PORT="${COLAB_LLM_PORT:-8090}"
+CHECK_EVERY="${COLAB_LLM_CHECK_EVERY:-20}"
+CLAIM_DEADLINE="${COLAB_LLM_CLAIM_DEADLINE:-0}"
+CLAIM_RETRY="${COLAB_LLM_CLAIM_RETRY:-60}"
+LLAMA_RELEASE="${COLAB_LLM_RELEASE:-b13710}"
+LLAMA_BUILD_SOURCE="${COLAB_LLM_BUILD_SOURCE:-0}"
+LLAMA_BIN_URL="https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE}/llama-${LLAMA_RELEASE}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+LLAMA_BIN_SHA256="9a5cfdffc0db01695cebe2f8ee542669d8c8c75b01cdebcfb7ecf897e942d02e"
+LLAMA_CUDART_URL="https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE}/cudart-llama-${LLAMA_RELEASE}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+LLAMA_CUDART_SHA256="a2ad746f9e1b88e04dd6475ec2ef0d6c4e1081f050da7c9b47810caaa1469dda"
+STATE_DIR="$HOME/.config/colab-llm"
+CATALOG_FILE="$STATE_DIR/catalog.json"
+PROFILE_FILE="$STATE_DIR/profile"
+MODEL_FILE_STATE="$STATE_DIR/model"
+OPENCODE_CFG="$HOME/.config/opencode/opencode.jsonc"
+LABEL="com.willhard.colab-llm"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG_FILE="$HOME/Library/Logs/colab-llm.log"
+
+ALIAS="qwen4"
+
+log() { printf '[colab-llm %s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+
+# Чтение каталога моделей. Режимы:
+#   json | default-model | default-profile MODEL | has-model MODEL | has-profile MODEL PROFILE |
+#   profiles MODEL | focus MODEL FOCUS | profile-env MODEL PROFILE
+_catalog_py() {
+  python3 - "$CATALOG_FILE" "$@" <<'PY'
+import json, shlex, sys
+
+path, mode, *args = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as f:
+        cat = json.load(f)
+except FileNotFoundError:
+    print(f"нет каталога моделей: {path}", file=sys.stderr); sys.exit(2)
+except Exception as e:
+    print(f"ошибка каталога {path}: {e}", file=sys.stderr); sys.exit(2)
+
+models = cat.get("models") or {}
+
+def die(msg):
+    print(msg, file=sys.stderr); sys.exit(2)
+
+def get_model(name):
+    m = models.get(name)
+    if not isinstance(m, dict):
+        die(f"неизвестная модель: {name} (доступны: {', '.join(models)})")
+    return m
+
+def get_profile(model, m, profile):
+    p = (m.get("profiles") or {}).get(profile)
+    if not isinstance(p, dict):
+        die(f"неизвестный профиль: {model}/{profile} (доступны: {', '.join(m.get('profiles') or {})})")
+    return p
+
+if mode == "json":
+    json.dump(cat, sys.stdout, ensure_ascii=False, indent=2); print()
+elif mode == "text":
+    dm = cat.get("default_model")
+    for name, m in models.items():
+        mark = " (по умолчанию)" if name == dm else ""
+        print(f"{name} — {m.get('title', name)}{mark}  [opencode: colab/{m.get('alias', name)}]")
+        for p, prof in (m.get("profiles") or {}).items():
+            print(f"  {p:<10} {prof.get('desc', '')}")
+        mfo = m.get("focus_order") or {}
+        if mfo:
+            print("  Фокусы модели:")
+            for f, order in mfo.items():
+                print(f"    {f}: {' > '.join(order)}")
+        print()
+    fo = cat.get("focus_order") or {}
+    if fo:
+        print("Фокусы (порядок перебора карт):")
+        for f, order in fo.items():
+            print(f"  {f}: {' > '.join(order)}")
+elif mode == "all-sessions":
+    for name, m in models.items():
+        for p in (m.get("profiles") or {}):
+            print(f"{name}-{p}")
+elif mode == "default-model":
+    print(cat.get("default_model") or next(iter(models), ""))
+elif mode == "default-profile":
+    m = get_model(args[0])
+    print(m.get("default_profile") or next(iter(m.get("profiles") or {}), ""))
+elif mode == "has-model":
+    sys.exit(0 if args[0] in models else 2)
+elif mode == "has-profile":
+    m = models.get(args[0]) or sys.exit(2)
+    sys.exit(0 if args[1] in (m.get("profiles") or {}) else 2)
+elif mode == "profiles":
+    m = get_model(args[0])
+    for p in (m.get("profiles") or {}):
+        print(p)
+elif mode == "focus":
+    model, focus = args
+    m = get_model(model)
+    profs = m.get("profiles") or {}
+    order = (m.get("focus_order") or {}).get(focus) or (cat.get("focus_order") or {}).get(focus)
+    if not order:
+        known = sorted(set((m.get("focus_order") or {}).keys()) | set((cat.get("focus_order") or {}).keys()))
+        die(f"неизвестный фокус: {focus} (доступны: {', '.join(known)})")
+    out = [p for p in order if p in profs]
+    if not out:
+        die(f"в focus_order.{focus} нет ни одного профиля модели {model}")
+    for p in out:
+        print(p)
+elif mode == "profile-env":
+    model, profile = args
+    m = get_model(model)
+    prof = get_profile(model, m, profile)
+    if "draft" in prof:
+        draft = prof["draft"] or {}
+    else:
+        draft = m.get("draft") or {}
+    lv = m.get("low_vram") or {}
+    vals = {
+        "MODEL_TITLE": m.get("title", model),
+        "ALIAS": m.get("alias", model),
+        "PROFILE": profile,
+        "PROF_DESC": prof.get("desc", f"{model}/{profile}"),
+        "GPU_ACCEL": prof["gpu"],
+        "GPU_HIGH_MEM": "1" if prof.get("high_mem") else "0",
+        "HF_REPO": prof["hf_repo"],
+        "MODEL_DIR": prof["model_dir"],
+        "HF_PATTERNS": repr(list(prof.get("hf_patterns") or [])),
+        "MODEL_CHECK": prof["model_check"],
+        "MODEL_FILE": prof["model_file"],
+        "CHAT_CTX": str(prof["chat_ctx"]),
+        "EXTRA_ARGS": prof.get("extra_args", ""),
+        "DRAFT_REPO": draft.get("repo", ""),
+        "DRAFT_DIR": draft.get("dir", ""),
+        "DRAFT_PATTERN": repr(list(draft.get("pattern") or [])),
+        "DRAFT_FILE": draft.get("file", ""),
+        "LOW_VRAM_MAX_MB": str(lv.get("max_mb", 0)),
+        "LOW_VRAM_EXCLUDE": " ".join(lv.get("exclude_profiles") or []),
+        "LOW_VRAM_PATTERNS": repr(list(lv.get("hf_patterns") or [])),
+        "LOW_VRAM_CHECK": lv.get("model_check", ""),
+        "LOW_VRAM_FILE": lv.get("model_file", ""),
+        "LOW_VRAM_EXTRA": lv.get("extra_args", ""),
+    }
+    for k, v in vals.items():
+        print(f"{k}={shlex.quote(str(v))}")
+else:
+    die(f"_catalog_py: неизвестный режим {mode}")
+PY
+}
+
+# load_profile [PROFILE] [MODEL]: без аргументов берёт сохранённый модель/профиль.
+load_profile() {
+  local want_profile="${1:-}" want_model="${2:-}" def_model code
+  def_model="$(_catalog_py default-model)" || exit 2
+  if [ -z "$want_model" ]; then
+    want_model="$(cat "$MODEL_FILE_STATE" 2>/dev/null || echo "$def_model")"
+    _catalog_py has-model "$want_model" || want_model="$def_model"
+  fi
+  _catalog_py has-model "$want_model" || { echo "неизвестная модель: $want_model (см. colab-llm models)" >&2; exit 2; }
+  MODEL_KEY="$want_model"
+  if [ -z "$want_profile" ]; then
+    want_profile="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
+    _catalog_py has-profile "$MODEL_KEY" "$want_profile" || want_profile="$(_catalog_py default-profile "$MODEL_KEY")"
+  fi
+  _catalog_py has-profile "$MODEL_KEY" "$want_profile" || {
+    echo "неизвестный профиль: $want_profile (см. colab-llm models)" >&2; exit 2;
+  }
+  code="$(_catalog_py profile-env "$MODEL_KEY" "$want_profile")" || exit 2
+  eval "$code"
+  ALIAS="${ALIAS:-$MODEL_KEY}"
+  SESSION="${COLAB_LLM_SESSION:-$MODEL_KEY-$PROFILE}"
+  SSH_TUNNEL=(ssh -N -L "$PORT:127.0.0.1:$PORT" -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30
+    -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o LogLevel=ERROR
+    -o "ProxyCommand=colab ssh --force --proxy-mode -s $SESSION" "root@colab-$SESSION")
+}
+
+sync_opencode_ctx() {
+  [ -f "$OPENCODE_CFG" ] || return 0
+  python3 - "$OPENCODE_CFG" "$ALIAS" "$CHAT_CTX" <<'PY'
+import re, sys
+path, alias, ctx = sys.argv[1], sys.argv[2], sys.argv[3]
+txt = open(path, encoding="utf-8").read()
+# Находим блок "colab": { ... } и внутри него "<alias>": { ... } с подсчётом фигурных скобок.
+def find_block(s, key, start=0):
+    m = re.search(rf'"{re.escape(key)}"\s*:\s*\{{', s[start:])
+    if not m:
+        return None
+    i = start + m.end() - 1
+    depth = 0
+    in_str = False
+    esc = False
+    for j in range(i, len(s)):
+        c = s[j]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == '\\':
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    return (i, j + 1)
+    return None
+
+colab_blk = find_block(txt, "colab")
+if not colab_blk:
+    print(f"WARN: в {path} нет провайдера colab — лимит контекста не обновлён", file=sys.stderr)
+    sys.exit(0)
+model_blk = find_block(txt, alias, colab_blk[0])
+if not model_blk or model_blk[1] > colab_blk[1]:
+    print(f"WARN: в {path} нет модели colab/{alias} — лимит контекста не обновлён", file=sys.stderr)
+    sys.exit(0)
+sub = txt[model_blk[0]:model_blk[1]]
+new_sub, n = re.subn(r'("limit"\s*:\s*\{\s*"context"\s*:\s*)\d+', rf'\g<1>{ctx}', sub, count=1, flags=re.S)
+if n:
+    open(path, "w", encoding="utf-8").write(txt[:model_blk[0]] + new_sub + txt[model_blk[1]:])
+else:
+    print(f"WARN: в {path} у colab/{alias} нет limit.context — не обновлён", file=sys.stderr)
+PY
+}
+
+active_sessions() { colab sessions 2>/dev/null | sed -n 's/^\[\([^]]*\)\].*/\1/p'; }
+session_endpoints() {
+  local out
+  out="$(colab sessions 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | awk '/^\[[^]]+\] /{print $2}' | sort -u
+}
+_diff_endpoints() {
+  local before="$1" after="$2" ep
+  while IFS= read -r ep; do
+    [ -n "$ep" ] || continue
+    printf '%s\n' "$before" | grep -qx "$ep" || printf '%s\n' "$ep"
+  done <<< "$after"
+}
+have_session() { active_sessions | grep -qx "$SESSION"; }
+agent_running() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
+remote() { colab ssh --force -s "$SESSION" -- bash -s; }
+local_health() { curl -sf -m 15 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
+
+_colab_stop_quiet() {
+  colab stop -s "$1" >/dev/null 2>&1 && return 0
+  sleep 1
+  colab stop -s "$1" >/dev/null 2>&1 || true
+}
+
+bootstrap() {
+  if ! remote <<EOF; then
+set -e
+if [ -f /content/bootstrap.pid ] && kill -0 \$(cat /content/bootstrap.pid) 2>/dev/null; then
+  echo "[vm] bootstrap уже идёт (pid \$(cat /content/bootstrap.pid))"
+  exit 0
+fi
+cat > /content/bootstrap.sh <<'BOOT'
+#!/usr/bin/env bash
+set -e
+cd /content
+rm -f /content/bootstrap.rc
+trap 'echo \$? > /content/bootstrap.rc' EXIT
+
+SERVER_DIR=""
+if [ -x /content/llama-bin/llama-server ] && /content/llama-bin/llama-server --list-devices 2>&1 | grep -qi cuda; then
+  SERVER_DIR="/content/llama-bin"
+elif [ -x /content/llama.cpp/build/bin/llama-server ] && /content/llama.cpp/build/bin/llama-server --list-devices 2>&1 | grep -qi cuda; then
+  SERVER_DIR="/content/llama.cpp/build/bin"
+fi
+
+if [ -z "\$SERVER_DIR" ] && [ "$LLAMA_BUILD_SOURCE" != "1" ]; then
+  GLIBC_VER=\$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+$' || echo "0.0")
+  DRV_MAJOR=\$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1 || echo "0")
+  GLIBC_OK=\$(python3 -c "v=tuple(int(x) for x in '\$GLIBC_VER'.split('.')); print(1 if v >= (2, 38) else 0)" 2>/dev/null || echo 0)
+  if [ "\$GLIBC_OK" = "1" ] && [ "\${DRV_MAJOR:-0}" -ge 570 ] 2>/dev/null; then
+    echo "[vm] скачиваю prebuilt llama.cpp $LLAMA_RELEASE (glibc \$GLIBC_VER, driver \$DRV_MAJOR)..."
+    rm -rf /content/llama-bin /content/llama-dl
+    mkdir -p /content/llama-bin /content/llama-dl
+    curl -fsSL "$LLAMA_BIN_URL" -o /content/llama-dl/llama.tar.gz &
+    p1=\$!
+    curl -fsSL "$LLAMA_CUDART_URL" -o /content/llama-dl/cudart.tar.gz &
+    p2=\$!
+    if wait \$p1 && wait \$p2; then
+      if [ "$LLAMA_RELEASE" = "b13710" ]; then
+        echo "$LLAMA_BIN_SHA256  /content/llama-dl/llama.tar.gz" | sha256sum -c - >/dev/null
+        echo "$LLAMA_CUDART_SHA256  /content/llama-dl/cudart.tar.gz" | sha256sum -c - >/dev/null
+      fi
+      tar -xzf /content/llama-dl/llama.tar.gz -C /content/llama-dl
+      BIN_FOUND=\$(find /content/llama-dl -name llama-server -type f | head -1)
+      if [ -n "\$BIN_FOUND" ]; then
+        cp -a "\$(dirname "\$BIN_FOUND")"/. /content/llama-bin/
+        tar -xzf /content/llama-dl/cudart.tar.gz --strip-components=1 -C /content/llama-bin/
+        rm -rf /content/llama-dl
+        if /content/llama-bin/llama-server --list-devices 2>&1 | grep -qi cuda; then
+          SERVER_DIR="/content/llama-bin"
+          echo "[vm] prebuilt llama-server $LLAMA_RELEASE готов (CUDA ok)"
+        else
+          echo "[vm] prebuilt не увидел CUDA — перехожу на сборку из исходников"
+          rm -rf /content/llama-bin
+        fi
+      fi
+    else
+      echo "[vm] не удалось скачать prebuilt — перехожу на сборку из исходников"
+      rm -rf /content/llama-dl /content/llama-bin
+    fi
+  else
+    echo "[vm] prebuilt пропущен (glibc=\$GLIBC_VER, driver=\$DRV_MAJOR) — сборка из исходников"
+  fi
+fi
+
+if [ -z "\$SERVER_DIR" ]; then
+  if [ ! -f llama.cpp/CMakeLists.txt ]; then
+    rm -rf llama.cpp
+    echo "[vm] клонирую llama.cpp..."
+    git clone --depth 1 --branch "$LLAMA_RELEASE" https://github.com/ggml-org/llama.cpp >/dev/null 2>&1 || \
+      git clone --depth 1 https://github.com/ggml-org/llama.cpp >/dev/null 2>&1
+  fi
+  cd llama.cpp
+  CAP=\$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d .)
+  ARCH="\${CAP}-real"
+  [ "\$CAP" = "120" ] && ARCH="120a-real"
+  GEN_ARGS=""
+  command -v ninja >/dev/null 2>&1 && GEN_ARGS="-G Ninja"
+  echo "[vm] конфигурирую cmake (arch=\$ARCH)..."
+  cmake -B build \$GEN_ARGS -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="\$ARCH" \
+    -DGGML_CUDA_FA_QUANTS="f16-f16;bf16-bf16;q8_0-q8_0" \
+    -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DCMAKE_BUILD_TYPE=Release >/dev/null
+  echo "[vm] собираю llama-server (CPU: \$(nproc))..."
+  stdbuf -oL -eL cmake --build build -j\$(nproc) --target llama-server
+  echo "[vm] сборка llama.cpp готова"
+  cd /content
+  SERVER_DIR="/content/llama.cpp/build/bin"
+fi
+
+VRAM_MB=\$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
+USE_PATTERNS="$HF_PATTERNS"
+USE_CHECK="$MODEL_CHECK"
+USE_FILE="$MODEL_FILE"
+USE_EXTRA="$EXTRA_ARGS"
+if [ "$LOW_VRAM_MAX_MB" -gt 0 ] && [ -n "$LOW_VRAM_CHECK" ] && [ "\$VRAM_MB" -lt "$LOW_VRAM_MAX_MB" ]; then
+  case " $LOW_VRAM_EXCLUDE " in
+    *" $PROFILE "*) ;;
+    *)
+      echo "[vm] GPU \$VRAM_MB MiB (< ${LOW_VRAM_MAX_MB} MiB) -> облегчённый профиль модели $MODEL_KEY"
+      USE_PATTERNS="$LOW_VRAM_PATTERNS"
+      USE_CHECK="$LOW_VRAM_CHECK"
+      USE_FILE="$LOW_VRAM_FILE"
+      USE_EXTRA="$LOW_VRAM_EXTRA"
+      ;;
+  esac
+fi
+
+NEED_MODEL=0
+[ ! -f "\$USE_CHECK" ] || [ ! -f "\$USE_FILE" ] && NEED_MODEL=1
+NEED_DRAFT=0
+[ -n "$DRAFT_REPO" ] && [ ! -f "$DRAFT_FILE" ] && NEED_DRAFT=1
+
+if [ "\$NEED_MODEL" = 1 ] || [ "\$NEED_DRAFT" = 1 ]; then
+  python3 -c "import huggingface_hub" 2>/dev/null || pip install -q -U huggingface_hub
+fi
+
+if [ "\$NEED_MODEL" = 1 ]; then
+  echo "[vm] скачиваю модель $HF_REPO..."
+  mkdir -p "$MODEL_DIR"
+  python3 -c "
+from huggingface_hub import snapshot_download
+snapshot_download('$HF_REPO', local_dir='$MODEL_DIR', allow_patterns=\$USE_PATTERNS)"
+  echo "[vm] модель скачана"
+fi
+if [ "\$NEED_DRAFT" = 1 ]; then
+  echo "[vm] скачиваю драфтер $DRAFT_REPO..."
+  mkdir -p "$DRAFT_DIR"
+  python3 -c "
+from huggingface_hub import snapshot_download
+snapshot_download('$DRAFT_REPO', local_dir='$DRAFT_DIR', allow_patterns=$DRAFT_PATTERN)"
+  echo "[vm] драфтер скачан"
+fi
+if ! curl -sf -m 3 http://127.0.0.1:$PORT/health >/dev/null; then
+  echo "[vm] запускаю llama-server (\$SERVER_DIR)..."
+  cd "\$SERVER_DIR"
+  eval "nohup ./llama-server \
+    -m \"\$USE_FILE\" \
+    --alias \"$ALIAS\" --host 127.0.0.1 --port $PORT \
+    -ngl 99 -fa on --jinja \$USE_EXTRA \
+    > /content/server.log 2>&1 < /dev/null &"
+  disown
+fi
+for i in \$(seq 1 60); do
+  curl -sf -m 3 http://127.0.0.1:$PORT/health >/dev/null && echo "[vm] server ready ($PROFILE)" && exit 0
+  sleep 3
+done
+echo "[vm] server did not become ready" >&2
+tail -20 /content/server.log >&2
+exit 1
+BOOT
+chmod +x /content/bootstrap.sh
+nohup bash /content/bootstrap.sh > /content/bootstrap.log 2>&1 < /dev/null &
+echo \$! > /content/bootstrap.pid
+disown
+echo "[vm] bootstrap запущен в фоне (pid \$(cat /content/bootstrap.pid))"
+EOF
+    log "не удалось запустить bootstrap на VM (ошибка SSH)"
+    return 1
+  fi
+
+  local last_line="" t0 quiet=0
+  t0=$(date +%s)
+  for _ in $(seq 1 120); do
+    sleep 15
+    local out
+    out="$(remote <<POLL 2>/dev/null || true
+if curl -sf -m 3 http://127.0.0.1:$PORT/health >/dev/null 2>&1; then
+  echo "STATE=READY"
+elif [ -f /content/bootstrap.pid ] && kill -0 \$(cat /content/bootstrap.pid) 2>/dev/null; then
+  echo "STATE=RUNNING"
+  echo "JOBS=\$(pgrep -c 'nvcc|cc1plus|cicc|ptxas' 2>/dev/null || true)"
+  tr '\r' '\n' < /content/bootstrap.log 2>/dev/null | grep -v '^[[:space:]]*\$' | tail -1
+elif [ -f /content/bootstrap.rc ]; then
+  rc=\$(cat /content/bootstrap.rc)
+  echo "STATE=EXIT_\$rc"
+  tail -10 /content/bootstrap.log 2>/dev/null
+else
+  echo "STATE=UNKNOWN"
+fi
+POLL
+)"
+    if echo "$out" | grep -q "^STATE=READY"; then
+      log "сервер $MODEL_KEY ($PROFILE) готов на VM"
+      return 0
+    elif echo "$out" | grep -q "^STATE=RUNNING"; then
+      local cur jobs elapsed
+      jobs="$(echo "$out" | sed -n 's/^JOBS=//p' | head -1)"
+      cur="$(echo "$out" | grep -v '^STATE=' | grep -v '^JOBS=' | tail -1)"
+      if [ -n "$cur" ] && [ "$cur" != "$last_line" ]; then
+        log "$cur"
+        last_line="$cur"
+        quiet=0
+      else
+        quiet=$((quiet + 1))
+        if [ "$quiet" -ge 4 ]; then
+          elapsed=$(( ($(date +%s) - t0) / 60 ))
+          if [ "${jobs:-0}" -gt 0 ] 2>/dev/null; then
+            log "... идёт (${elapsed} мин, компиляторов: $jobs): ${last_line:-ожидание}"
+          else
+            log "... идёт (${elapsed} мин): ${last_line:-ожидание}"
+          fi
+          quiet=0
+        fi
+      fi
+    elif echo "$out" | grep -q "^STATE=EXIT_"; then
+      log "bootstrap завершился с ошибкой:"
+      echo "$out" >&2
+      return 1
+    elif echo "$out" | grep -q "^STATE=UNKNOWN"; then
+      log "bootstrap не запущен на VM (STATE=UNKNOWN)"
+      return 1
+    fi
+  done
+  log "таймаут ожидания bootstrap на VM (30 мин)"
+  return 1
+}
+
+
+up() {
+  if ! have_session; then
+    local label="$GPU_ACCEL"
+    [ "$GPU_HIGH_MEM" = 1 ] && label+=" --high-mem"
+    log "создаю сессию $SESSION ($PROFILE: $label)"
+    if ! _claim_gpu "$SESSION" "$GPU_ACCEL" "$GPU_HIGH_MEM"; then
+      log "не удалось занять $label для $SESSION ($CLAIM_MSG)"
+      if [ "$CLAIM_KIND" = "ambiguous_orphan" ]; then
+        log "ВНИМАНИЕ: появился неизвестный endpoint ($CLAIM_ORPHAN) — проверь colab sessions"
+      fi
+      return 1
+    fi
+  fi
+  log "готовлю сервер $MODEL_KEY ($PROFILE) на VM"
+  bootstrap
+}
+
+TUNNEL_PID=""
+stop_tunnel() {
+  [ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true
+  pkill -f "ssh -N -L $PORT:127.0.0.1:$PORT" 2>/dev/null || true
+  TUNNEL_PID=""; sleep 1
+}
+
+tunnel() {
+  while true; do
+    if have_session; then
+      "${SSH_TUNNEL[@]}"
+      log "ssh-туннель завершился (код $?), перезапуск через 3 с"
+      sleep 3
+    else
+      sleep 10
+    fi
+  done
+}
+start_tunnel() { tunnel & TUNNEL_PID=$!; }
+
+watch_loop() {
+  trap 'stop_tunnel; exit 0' INT TERM
+  local fails=0
+  if ! have_session; then
+    log "сессии $SESSION нет — поднимаю сразу"
+    until up; do
+      log "up не удался (нет GPU?), повторю через 60 с"
+      sleep 60
+    done
+  else
+    up || log "up на существующей сессии не удался"
+  fi
+  start_tunnel
+  sleep 6
+  while true; do
+    if local_health; then
+      fails=0
+    elif ! have_session; then
+      log "сессия $SESSION исчезла — пересоздаю"
+      stop_tunnel
+      up || { log "up не удался, повторю через 60 с"; sleep 60; }
+      start_tunnel
+      fails=0
+      sleep 8
+    else
+      fails=$((fails + 1))
+      log "health не отвечает ($fails/3)"
+      if [ "$fails" -ge 3 ]; then
+        log "восстанавливаю сервер/туннель ($PROFILE)"
+        stop_tunnel
+        up || { log "up не удался, повторю через 60 с"; sleep 60; }
+        start_tunnel
+        fails=0
+        sleep 8
+      fi
+    fi
+    sleep "$CHECK_EVERY"
+  done
+}
+
+write_plist() {
+  cat > "$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$HOME/.local/bin/colab-llm</string>
+    <string>watch</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>$HOME</string>
+    <key>COLAB_LLM_PORT</key><string>$PORT</string>
+    <key>COLAB_LLM_RELEASE</key><string>$LLAMA_RELEASE</string>
+    <key>COLAB_LLM_BUILD_SOURCE</key><string>$LLAMA_BUILD_SOURCE</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$LOG_FILE</string>
+  <key>StandardErrorPath</key><string>$LOG_FILE</string>
+</dict>
+</plist>
+PLIST
+}
+
+bootout_wait() {
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+  log "ОШИБКА: LaunchAgent $LABEL не остановился за 10 с"
+  return 1
+}
+
+bootstrap_agent() {
+  for attempt in 1 2 3 4 5; do
+    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+      return 0
+    fi
+    if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  log "ОШИБКА: не удалось запустить LaunchAgent $LABEL"
+  return 1
+}
+
+
+status() {
+  local json="${1:-0}" agent_state=false sess_state=false health_state=false
+  agent_running && agent_state=true
+  have_session && sess_state=true
+  local_health && health_state=true
+  if [ "$json" = 1 ]; then
+    local usage balance="" rate="" assignments=""
+    usage="$(colab usage 2>/dev/null || true)"
+    balance="$(printf '%s\n' "$usage" | sed -n 's/^Current balance: \([0-9.]*\).*/\1/p' | head -1)"
+    rate="$(printf '%s\n' "$usage" | sed -n 's/^Usage rate: \([0-9.]*\)\/hr.*/\1/p' | head -1)"
+    assignments="$(printf '%s\n' "$usage" | sed -n 's/^Active assignments: \([0-9]*\).*/\1/p' | head -1)"
+    printf '{"model":"%s","profile":"%s","session":"%s","chat_ctx":%s,"port":%s,"base_url":"http://127.0.0.1:%s/v1","opencode_model":"colab/%s","agent_running":%s,"session_active":%s,"tunnel_ok":%s,"balance":%s,"usage_rate_per_hour":%s,"active_assignments":%s}\n' \
+      "$MODEL_KEY" "$PROFILE" "$SESSION" "$CHAT_CTX" "$PORT" "$PORT" "$ALIAS" \
+      "$agent_state" "$sess_state" "$health_state" \
+      "${balance:-null}" "${rate:-null}" "${assignments:-null}"
+    return 0
+  fi
+  local label="$GPU_ACCEL"
+  [ "$GPU_HIGH_MEM" = 1 ] && label+=" --high-mem"
+  log "активный режим: $MODEL_KEY / $PROFILE (сессия: $SESSION, GPU: $label, лимит чата: $CHAT_CTX)"
+  if [ "$agent_state" = true ]; then log "агент launchd: запущен"; else log "агент launchd: остановлен"; fi
+  colab usage
+  if [ "$sess_state" = true ]; then log "сессия $SESSION: есть"; else log "сессия $SESSION: нет"; fi
+  if [ "$health_state" = true ]; then log "сервер через туннель (127.0.0.1:$PORT): ok"; else log "сервер через туннель: не отвечает"; fi
+}
+
+down() { colab stop -s "$SESSION"; }
+
+stop_all() {
+  bootout_wait
+  rm -f "$PLIST"
+  stop_tunnel
+  colab stop --all 2>&1 | tail -2
+  log "остановлено, автозапуск снят, units больше не тратятся"
+}
+
+# Останавливает только сессии, принадлежащие colab-llm (из catalog.json), кроме keep.
+stop_other_sessions() {
+  local keep="${1:-}" name owned
+  owned="$(_catalog_py all-sessions 2>/dev/null || true)"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    [ "$name" = "?" ] && continue
+    [ "$name" = "$keep" ] && continue
+    printf '%s\n' "$owned" | grep -qx "$name" || continue
+    colab stop -s "$name" >/dev/null 2>&1 || true
+  done < <(colab sessions 2>/dev/null | sed -n 's/^\[\([^]]*\)\].*/\1/p')
+}
+
+models_cmd() {
+  local json="${1:-0}"
+  if [ "$json" = 1 ]; then
+    _catalog_py json
+  else
+    _catalog_py text
+  fi
+}
+
+_classify_claim_error() {
+  local out="$1"
+  CLAIM_KIND="ambiguous"
+  CLAIM_MSG="ошибка"
+  if printf '%s\n' "$out" | grep -qiE 'Allocation refused|precondition failed|HTTP 412'; then
+    CLAIM_KIND="allocation_refused"
+    CLAIM_MSG="allocation_refused (412)"
+  elif printf '%s\n' "$out" | grep -qiE 'Backend rejected accelerator|HTTP 400'; then
+    CLAIM_KIND="rejected"
+    CLAIM_MSG="backend_rejected (400)"
+  elif printf '%s\n' "$out" | grep -qE 'HTTP 50[234]'; then
+    CLAIM_KIND="unavailable"
+    CLAIM_MSG="$(printf '%s\n' "$out" | grep -oE 'HTTP 50[234]' | head -1)"
+  elif printf '%s\n' "$out" | grep -qiE 'timed out|ReadTimeout|ConnectionError|RemoteDisconnected'; then
+    CLAIM_KIND="ambiguous"
+    CLAIM_MSG="timeout_or_connection_error"
+  fi
+}
+
+# Единый helper бронирования GPU: одна попытка без внутренних ретраев CLI,
+# классификация реального stderr и reconcile по снимкам colab sessions при неоднозначном сбое.
+_claim_gpu() {
+  local sess="$1" accel="$2" high_mem="$3"
+  local -a gpu_args=(--gpu "$accel")
+  [ "$high_mem" = 1 ] && gpu_args+=(--high-mem)
+
+  CLAIM_KIND="ok"; CLAIM_MSG="ok"; CLAIM_ORPHAN=""
+  local before_eps="" before_ok=0
+  if before_eps="$(session_endpoints)"; then before_ok=1; fi
+
+  local out rc
+  out="$(COLAB_CLI_ASSIGN_RETRIES=0 colab new -s "$sess" "${gpu_args[@]}" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+
+  _classify_claim_error "$out"
+  if [ "$CLAIM_KIND" = "ambiguous" ]; then
+    local after_eps="" new_eps=""
+    if active_sessions | grep -qx "$sess"; then
+      CLAIM_KIND="reconciled"; CLAIM_MSG="reconciled"
+      log "сессия $sess найдена после неоднозначного ответа — использую её"
+      return 0
+    fi
+    if [ "$before_ok" = 1 ] && after_eps="$(session_endpoints)"; then
+      new_eps="$(_diff_endpoints "$before_eps" "$after_eps")"
+      if [ -n "$new_eps" ]; then
+        CLAIM_KIND="ambiguous_orphan"
+        CLAIM_ORPHAN="$(printf '%s\n' "$new_eps" | paste -sd ',' -)"
+        CLAIM_MSG="orphan_endpoint:$CLAIM_ORPHAN"
+      fi
+    fi
+  fi
+  return 1
+}
+
+_emit_start_json() {
+  python3 - "$@" <<'PY'
+import json, sys
+mode = sys.argv[1]
+if mode == "ok":
+    _, status, model, profile, session, reused, alias, port, attempts_raw = sys.argv[1:10]
+    attempts = []
+    for line in attempts_raw.splitlines():
+        if not line:
+            continue
+        p, g, r, d = (line.split("\t") + ["", "", "", ""])[:4]
+        attempts.append({"profile": p, "gpu": g, "result": r, "detail": d})
+    obj = {
+        "ok": True,
+        "status": status,
+        "model": model,
+        "profile": profile,
+        "session": session,
+        "reused": reused == "true",
+        "opencode_model": f"colab/{alias}",
+        "base_url": f"http://127.0.0.1:{port}/v1",
+    }
+    if attempts:
+        obj["attempts"] = attempts
+    print(json.dumps(obj, ensure_ascii=False))
+else:
+    _, error, model, profile, session, tried, attempts_raw, orphans_raw = sys.argv[1:9]
+    attempts = []
+    for line in attempts_raw.splitlines():
+        if not line:
+            continue
+        p, g, r, d = (line.split("\t") + ["", "", "", ""])[:4]
+        attempts.append({"profile": p, "gpu": g, "result": r, "detail": d})
+    obj = {"ok": False, "error": error, "model": model}
+    if profile:
+        obj["profile"] = profile
+    if session:
+        obj["session"] = session
+    if tried:
+        obj["tried"] = tried
+    if attempts:
+        obj["attempts"] = attempts
+    if orphans_raw:
+        obj["orphan_endpoints"] = [x for x in orphans_raw.split(",") if x]
+    print(json.dumps(obj, ensure_ascii=False))
+PY
+}
+
+_sess_name() { printf '%s' "${COLAB_LLM_SESSION:-$1-$2}"; }
+
+_restore_prev_state() {
+  local prev_model="$1" prev_profile="$2" prev_had_agent="$3"
+  if [ -n "$prev_model" ] && [ -n "$prev_profile" ]; then
+    load_profile "$prev_profile" "$prev_model" || return 1
+    mkdir -p "$STATE_DIR"
+    printf '%s\n' "$PROFILE" > "$PROFILE_FILE"
+    printf '%s\n' "$MODEL_KEY" > "$MODEL_FILE_STATE"
+    sync_opencode_ctx
+    write_plist
+    if [ "$prev_had_agent" = 1 ]; then
+      bootstrap_agent || log "не удалось вернуть прежний LaunchAgent"
+    fi
+  fi
+}
+
+# Неинтерактивный запуск: модель + (фокус или конкретный профиль).
+# По умолчанию: если сессия модели уже активна — переиспользует её.
+# С --upgrade --focus fast|cheap: пробует только профили выше текущего в focus_order,
+# держит старую VM и туннель живыми до готовности новой, при сбое откатывается без потерь.
+start_all() {
+  local model="$OPT_MODEL" focus="$OPT_FOCUS" want_profile="$OPT_PROFILE"
+  local upgrade="$OPT_UPGRADE" deadline="${OPT_DEADLINE:-$CLAIM_DEADLINE}"
+  local no_wait="$OPT_NOWAIT" json="$OPT_JSON"
+  [ -f "$CATALOG_FILE" ] || { log "нет каталога моделей: $CATALOG_FILE"; return 1; }
+  [ -n "$model" ] || model="$(_catalog_py default-model)" || return 1
+  _catalog_py has-model "$model" || { log "неизвестная модель: $model (см. colab-llm models)"; return 1; }
+  if [ -n "$want_profile" ] && [ -n "$focus" ]; then
+    log "укажи что-то одно: --profile или --focus"; return 1
+  fi
+  if [ "$upgrade" = 1 ]; then
+    if [ -n "$want_profile" ]; then
+      log "--upgrade несовместим с --profile (для конкретной карты используй просто --profile)"; return 1
+    fi
+    if [ "$no_wait" = 1 ]; then
+      log "--upgrade несовместим с --no-wait (нужно дождаться готовности новой VM перед переключением)"; return 1
+    fi
+    if [ "$focus" != "fast" ] && [ "$focus" != "cheap" ]; then
+      log "--upgrade требует --focus fast или --focus cheap"; return 1
+    fi
+  fi
+
+  local -a order=() all_profiles=()
+  mapfile -t all_profiles < <(_catalog_py profiles "$model")
+  if [ -n "$want_profile" ]; then
+    _catalog_py has-profile "$model" "$want_profile" || { log "неизвестный профиль: $model/$want_profile"; return 1; }
+    order=("$want_profile")
+  else
+    focus="${focus:-any}"
+    mapfile -t order < <(_catalog_py focus "$model" "$focus")
+    [ "${#order[@]}" -gt 0 ] || return 1
+  fi
+
+  local prev_model="" prev_profile="" prev_had_agent=0
+  prev_model="$(cat "$MODEL_FILE_STATE" 2>/dev/null || true)"
+  prev_profile="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
+  agent_running && prev_had_agent=1
+
+  # 1. Ищем уже живую сессию этой модели.
+  local active p cur_profile="" winner="" reused=0
+  active="$(active_sessions)"
+  for p in "${all_profiles[@]}"; do
+    if printf '%s\n' "$active" | grep -qx "$(_sess_name "$model" "$p")"; then
+      cur_profile="$p"; break
+    fi
+  done
+
+  if [ "$upgrade" = 1 ]; then
+    if [ -n "$cur_profile" ]; then
+      local -a higher=()
+      local found_cur=0
+      for p in "${order[@]}"; do
+        if [ "$p" = "$cur_profile" ]; then
+          found_cur=1; break
+        fi
+        higher+=("$p")
+      done
+      if [ "$found_cur" = 0 ]; then
+        log "текущий профиль $model/$cur_profile не входит в focus_order.$focus — для переключения укажи явный --profile"
+        if [ "$json" = 1 ]; then
+          _emit_start_json err "invalid_upgrade_source" "$model" "$cur_profile" "$(_sess_name "$model" "$cur_profile")" "" "" ""
+        fi
+        return 1
+      fi
+      if [ "${#higher[@]}" -eq 0 ]; then
+        winner="$cur_profile"; reused=1
+        log "сессия $(_sess_name "$model" "$winner") уже на лучшем профиле для --focus $focus — пересоздание не требуется"
+      else
+        order=("${higher[@]}")
+        log "апгрейд $model с $cur_profile (--focus $focus): пробую профили выше (${order[*]})"
+      fi
+    fi
+  else
+    if [ -n "$want_profile" ]; then
+      if printf '%s\n' "$active" | grep -qx "$(_sess_name "$model" "$want_profile")"; then
+        winner="$want_profile"; reused=1
+      fi
+    elif [ -n "$cur_profile" ]; then
+      winner="$cur_profile"; reused=1
+    fi
+    if [ "$reused" = 1 ]; then
+      log "сессия $(_sess_name "$model" "$winner") уже запущена — использую её"
+    fi
+  fi
+
+  # 2. Последовательно занимаем карты в порядке приоритета, НЕ останавливая старый агент/туннель.
+  local attempts_log="" tried="" claimed=0 fail_error="no_gpu_available" fail_orphans=""
+  if [ "$reused" = 0 ]; then
+    local t_end=0 now first_try=1 round=0
+    [ "$deadline" -gt 0 ] && t_end=$(( $(date +%s) + deadline ))
+    while :; do
+      round=$((round + 1))
+      for p in "${order[@]}"; do
+        if [ "$first_try" = 0 ] && [ "$deadline" -gt 0 ]; then
+          now=$(date +%s)
+          [ "$now" -ge "$t_end" ] && break 2
+        fi
+        first_try=0
+        load_profile "$p" "$model" || return 1
+        if active_sessions | grep -qx "$SESSION"; then
+          log "сессия $SESSION уже есть — использую"
+          winner="$p"; claimed=1; break 2
+        fi
+        local gpu_label="$GPU_ACCEL"
+        [ "$GPU_HIGH_MEM" = 1 ] && gpu_label+=" --high-mem"
+        log "пробую закрепить $p ($gpu_label)..."
+        if _claim_gpu "$SESSION" "$GPU_ACCEL" "$GPU_HIGH_MEM"; then
+          log "закреплена $p ($gpu_label)"
+          attempts_log+="${p}	${gpu_label}	ok	${CLAIM_MSG}"$'\n'
+          winner="$p"; claimed=1; break 2
+        fi
+        log "$p недоступна ($CLAIM_MSG)"
+        attempts_log+="${p}	${gpu_label}	${CLAIM_KIND}	${CLAIM_MSG}"$'\n'
+        case " $tried " in *" $p "*) ;; *) tried="${tried:+$tried }$p" ;; esac
+        if [ "$CLAIM_KIND" = "allocation_refused" ]; then
+          fail_error="allocation_refused"
+          log "Colab отказал в выделении (412) — останавливаю проход, старая сессия не тронута"
+          break 2
+        fi
+        if [ "$CLAIM_KIND" = "ambiguous_orphan" ]; then
+          fail_error="ambiguous_claim"
+          fail_orphans="$CLAIM_ORPHAN"
+          log "обнаружен неизвестный endpoint ($CLAIM_ORPHAN) — останавливаю проход без авто-удаления"
+          break 2
+        fi
+      done
+      [ "$deadline" -le 0 ] && break
+      now=$(date +%s)
+      [ "$now" -ge "$t_end" ] && break
+      local pause="$CLAIM_RETRY"
+      [ "$pause" -lt 60 ] && pause=60
+      pause=$(( pause + (RANDOM % 16) ))
+      if [ $(( now + pause )) -ge "$t_end" ]; then
+        break
+      fi
+      log "пауза ${pause} с перед следующим кругом..."
+      sleep "$pause"
+    done
+    if [ "$claimed" = 0 ]; then
+      log "не удалось закрепить $model ($fail_error; пробовал: ${tried:-нет})"
+      if [ "$json" = 1 ]; then
+        _emit_start_json err "$fail_error" "$model" "" "" "$tried" "$attempts_log" "$fail_orphans"
+      fi
+      return 1
+    fi
+  fi
+
+  # 3. Победитель закреплён.
+  load_profile "$winner" "$model" || return 1
+  local switching_live=0
+  if [ "$reused" = 0 ] && { [ "$prev_had_agent" = 1 ] || [ -n "$cur_profile" ]; }; then
+    switching_live=1
+  fi
+
+  # Если переключаемся с живой сессии (и не --no-wait), сначала полностью готовим новую VM,
+  # пока старый watch + туннель на 8090 продолжают работать.
+  if [ "$switching_live" = 1 ] && [ "$no_wait" = 0 ]; then
+    log "готовлю новую VM $MODEL_KEY ($PROFILE) без остановки текущей сессии (временное двойное списание units)"
+    if ! bootstrap; then
+      log "ОШИБКА: bootstrap новой VM $SESSION не удался — освобождаю новую VM, старая сессия сохранена"
+      _colab_stop_quiet "$SESSION"
+      if [ "$json" = 1 ]; then
+        _emit_start_json err "bootstrap_failed" "$MODEL_KEY" "$PROFILE" "$SESSION" "$tried" "$attempts_log" ""
+      fi
+      return 1
+    fi
+  fi
+
+  if ! bootout_wait; then
+    if [ "$reused" = 0 ]; then
+      log "освобождаю закреплённую $SESSION"
+      _colab_stop_quiet "$SESSION"
+    fi
+    if [ "$json" = 1 ]; then
+      _emit_start_json err "launchd_failed" "$MODEL_KEY" "$PROFILE" "$SESSION" "$tried" "$attempts_log" ""
+    fi
+    return 1
+  fi
+  stop_tunnel
+
+  mkdir -p "$STATE_DIR" "$(dirname "$LOG_FILE")"
+  touch "$LOG_FILE"
+  printf '%s\n' "$PROFILE" > "$PROFILE_FILE"
+  printf '%s\n' "$MODEL_KEY" > "$MODEL_FILE_STATE"
+  sync_opencode_ctx
+  write_plist
+  if ! bootstrap_agent; then
+    log "ОШИБКА: не удалось запустить LaunchAgent"
+    if [ "$reused" = 0 ]; then
+      log "освобождаю закреплённую $SESSION"
+      _colab_stop_quiet "$SESSION"
+      [ "$switching_live" = 1 ] && _restore_prev_state "$prev_model" "$prev_profile" "$prev_had_agent"
+    fi
+    if [ "$json" = 1 ]; then
+      _emit_start_json err "launchd_failed" "$MODEL_KEY" "$PROFILE" "$SESSION" "$tried" "$attempts_log" ""
+    fi
+    return 1
+  fi
+
+  local reused_json=false; [ "$reused" = 1 ] && reused_json=true
+  if [ "$no_wait" = 1 ]; then
+    stop_other_sessions "$SESSION"
+    log "запущено: $MODEL_KEY / $PROFILE (сессия $SESSION), сервер поднимается в фоне (см. $LOG_FILE)"
+    if [ "$json" = 1 ]; then
+      _emit_start_json ok "started" "$MODEL_KEY" "$PROFILE" "$SESSION" "$reused_json" "$ALIAS" "$PORT" "$attempts_log"
+    fi
+    return 0
+  fi
+
+  log "поднимаю $MODEL_KEY ($PROFILE, лимит чата $CHAT_CTX) — прогресс ниже:"
+  tail -n 0 -f "$LOG_FILE" >&2 &
+  local tail_pid=$!
+  trap 'kill $tail_pid 2>/dev/null || true' RETURN INT TERM
+  local i ok=0
+  for i in $(seq 1 300); do
+    if local_health; then ok=1; break; fi
+    sleep 5
+  done
+  kill "$tail_pid" 2>/dev/null || true
+  if [ "$ok" = 1 ]; then
+    # Только после подтверждённого локального health-check гасим старую сессию.
+    stop_other_sessions "$SESSION"
+    log "ГОТОВО ($MODEL_KEY / $PROFILE): http://127.0.0.1:$PORT/v1 (модель в opencode: colab/$ALIAS)"
+    if [ "$json" = 1 ]; then
+      _emit_start_json ok "ready" "$MODEL_KEY" "$PROFILE" "$SESSION" "$reused_json" "$ALIAS" "$PORT" "$attempts_log"
+    fi
+    return 0
+  fi
+  log "не поднялось за 25 мин, смотри $LOG_FILE"
+  if [ "$reused" = 0 ]; then
+    log "останавливаю LaunchAgent и освобождаю незапустившуюся сессию $SESSION, чтобы не сжигать units"
+    bootout_wait || true
+    stop_tunnel
+    _colab_stop_quiet "$SESSION"
+    [ "$switching_live" = 1 ] && _restore_prev_state "$prev_model" "$prev_profile" "$prev_had_agent"
+  fi
+  if [ "$json" = 1 ]; then
+    _emit_start_json err "timeout" "$MODEL_KEY" "$PROFILE" "$SESSION" "$tried" "$attempts_log" ""
+  fi
+  return 1
+}
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  colab-llm models [--json]
+  colab-llm start --model M [--focus fast|cheap|any] [--deadline S] [--no-wait] [--json]
+  colab-llm start --model M --upgrade --focus fast|cheap [--deadline S] [--json]
+  colab-llm start --model M --profile P [--deadline S] [--no-wait] [--json]
+  colab-llm status [--json]
+  colab-llm stop                 # остановить всё, снять автозапуск
+  colab-llm stop-session         # остановить только сессию
+EOF
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  CMD="${1:-}"; shift || true
+  OPT_MODEL=""; OPT_FOCUS=""; OPT_PROFILE=""; OPT_DEADLINE=""; OPT_NOWAIT=0; OPT_JSON=0; OPT_UPGRADE=0
+  case "$CMD" in
+    models)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --json) OPT_JSON=1; shift ;;
+          -h|--help) usage; exit 0 ;;
+          *) echo "неизвестный аргумент: $1" >&2; usage; exit 2 ;;
+        esac
+      done
+      models_cmd "$OPT_JSON" ;;
+    status)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --json) OPT_JSON=1; shift ;;
+          -h|--help) usage; exit 0 ;;
+          *) echo "неизвестный аргумент: $1" >&2; usage; exit 2 ;;
+        esac
+      done
+      load_profile
+      status "$OPT_JSON" ;;
+    start)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --model) [ $# -ge 2 ] || { echo "--model требует значение" >&2; exit 2; }; OPT_MODEL="$2"; shift 2 ;;
+          --focus) [ $# -ge 2 ] || { echo "--focus требует значение" >&2; exit 2; }; OPT_FOCUS="$2"; shift 2 ;;
+          --profile) [ $# -ge 2 ] || { echo "--profile требует значение" >&2; exit 2; }; OPT_PROFILE="$2"; shift 2 ;;
+          --upgrade) OPT_UPGRADE=1; shift ;;
+          --deadline) [ $# -ge 2 ] || { echo "--deadline требует значение" >&2; exit 2; }; OPT_DEADLINE="$2"; shift 2 ;;
+          --no-wait) OPT_NOWAIT=1; shift ;;
+          --json) OPT_JSON=1; shift ;;
+          -h|--help) usage; exit 0 ;;
+          *) echo "неизвестный аргумент: $1" >&2; usage; exit 2 ;;
+        esac
+      done
+      if [ -n "$OPT_DEADLINE" ] && ! [[ "$OPT_DEADLINE" =~ ^[0-9]+$ ]]; then
+        echo "--deadline должен быть целым числом секунд" >&2; exit 2
+      fi
+      start_all ;;
+    up|tunnel|watch|down|stop-session|stop)
+      [ $# -eq 0 ] || { echo "команда $CMD не принимает аргументов" >&2; exit 2; }
+      load_profile
+      case "$CMD" in
+        up) up ;;
+        tunnel) tunnel ;;
+        watch) watch_loop ;;
+        down|stop-session) down ;;
+        stop) stop_all ;;
+      esac ;;
+    -h|--help|help|"") usage; [ -n "$CMD" ] && exit 0 || exit 2 ;;
+    *) usage; exit 2 ;;
+  esac
+fi

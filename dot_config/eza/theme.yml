@@ -1,0 +1,84 @@
+# Mono theme for eza (ls). Static: uses terminal palette slots only, so it follows
+# mono-light/mono-dark by itself. Default = main text, DarkGray = ANSI 8 (muted).
+# Spec: ~/Documents/notes/mono-theme.md
+filekinds:
+  normal: {foreground: Default}
+  directory: {foreground: Default, is_bold: true}
+  symlink: {foreground: Default, is_italic: true}
+  executable: {foreground: Default, is_underline: true}
+  pipe: {foreground: DarkGray}
+  socket: {foreground: DarkGray}
+  block_device: {foreground: DarkGray}
+  char_device: {foreground: DarkGray}
+  special: {foreground: DarkGray}
+  mount_point: {foreground: Default, is_bold: true, is_underline: true}
+perms:
+  user_read: {foreground: DarkGray}
+  user_write: {foreground: DarkGray}
+  user_execute_file: {foreground: DarkGray}
+  user_execute_other: {foreground: DarkGray}
+  group_read: {foreground: DarkGray}
+  group_write: {foreground: DarkGray}
+  group_execute: {foreground: DarkGray}
+  other_read: {foreground: DarkGray}
+  other_write: {foreground: DarkGray}
+  other_execute: {foreground: DarkGray}
+  special_user_file: {foreground: DarkGray}
+  special_other: {foreground: DarkGray}
+  attribute: {foreground: DarkGray}
+size:
+  major: {foreground: DarkGray, is_bold: false, is_underline: false}
+  minor: {foreground: DarkGray, is_bold: false, is_underline: false}
+  number_byte: {foreground: Default, is_bold: false, is_underline: false}
+  number_kilo: {foreground: Default, is_bold: false, is_underline: false}
+  number_mega: {foreground: Default, is_bold: false, is_underline: false}
+  number_giga: {foreground: Default, is_bold: false, is_underline: false}
+  number_huge: {foreground: Default, is_bold: false, is_underline: false}
+  unit_byte: {foreground: DarkGray, is_bold: false, is_underline: false}
+  unit_kilo: {foreground: DarkGray, is_bold: false, is_underline: false}
+  unit_mega: {foreground: DarkGray, is_bold: false, is_underline: false}
+  unit_giga: {foreground: DarkGray, is_bold: false, is_underline: false}
+  unit_huge: {foreground: DarkGray, is_bold: false, is_underline: false}
+users:
+  user_you: {foreground: DarkGray, is_bold: false, is_underline: false}
+  user_root: {foreground: DarkGray, is_bold: false, is_underline: false}
+  user_other: {foreground: DarkGray, is_bold: false, is_underline: false}
+  group_yours: {foreground: DarkGray, is_bold: false, is_underline: false}
+  group_other: {foreground: DarkGray, is_bold: false, is_underline: false}
+  group_root: {foreground: DarkGray, is_bold: false, is_underline: false}
+links:
+  normal: {foreground: DarkGray, is_bold: false, is_underline: false}
+  multi_link_file: {foreground: DarkGray, is_bold: false, is_underline: false}
+git:
+  new: {foreground: Green}
+  modified: {foreground: Blue}
+  deleted: {foreground: Red}
+  renamed: {foreground: Blue}
+  ignored: {foreground: DarkGray}
+  conflicted: {foreground: Yellow}
+git_repo:
+  branch_main: {foreground: Default}
+  branch_other: {foreground: Default}
+  git_clean: {foreground: DarkGray}
+  git_dirty: {foreground: Yellow}
+file_type:
+  image: {foreground: Default, is_bold: false, is_underline: false}
+  video: {foreground: Default, is_bold: false, is_underline: false}
+  music: {foreground: Default, is_bold: false, is_underline: false}
+  crypto: {foreground: Default, is_bold: false, is_underline: false}
+  document: {foreground: Default, is_bold: false, is_underline: false}
+  compressed: {foreground: Default, is_bold: false, is_underline: false}
+  temp: {foreground: DarkGray, is_bold: false, is_underline: false}
+  compiled: {foreground: DarkGray, is_bold: false, is_underline: false}
+  build: {foreground: Default, is_bold: false, is_underline: false}
+  source: {foreground: Default, is_bold: false, is_underline: false}
+punctuation: {foreground: DarkGray}
+date: {foreground: DarkGray}
+inode: {foreground: DarkGray}
+blocks: {foreground: DarkGray}
+header: {foreground: Default, is_underline: true}
+octal: {foreground: DarkGray}
+flags: {foreground: DarkGray}
+control_char: {foreground: Red}
+broken_symlink: {foreground: Red}
+broken_path_overlay: {is_underline: true}

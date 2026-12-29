@@ -1,0 +1,147 @@
+#!/usr/bin/python3
+"""Explicit, independent local model lifecycle via macOS launchd."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import plistlib
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HOME = Path.home()
+STATE = HOME / ".local/state/local-models"
+LLAMA = "/opt/homebrew/bin/llama-server"
+SWEEP = HOME / ".cache/huggingface/hub/models--sweepai--sweep-next-edit-1.5B/snapshots/409016591c6c1a94f545f22328a85a3516118f34/sweep-next-edit-1.5b.q8_0.v2.gguf"
+
+MODELS = {
+    "sweep": {
+        "port": 18081,
+        "health": "/health",
+        "required": SWEEP,
+        "command": [
+            LLAMA, "--model", str(SWEEP), "--ctx-size", "8192",
+            "--parallel", "1", "--gpu-layers", "99", "--offline",
+            "--flash-attn", "on", "--cache-type-k", "q8_0",
+            "--cache-type-v", "q8_0", "--cache-reuse", "256",
+            "--cache-ram", "256",
+            "--alias", "sweep-next-edit",
+        ],
+    },
+}
+
+
+def launchctl(*args, check=True):
+    return subprocess.run(["/bin/launchctl", *args], check=check,
+                          capture_output=True, text=True)
+
+
+def stop_job(target):
+    launchctl("bootout", target)
+    deadline = time.monotonic() + 35
+    while launchctl("print", target, check=False).returncode == 0:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Service is still stopping: " + target)
+        time.sleep(0.1)
+
+
+def ready(port, path):
+    try:
+        url = "http://127.0.0.1:%d%s" % (port, path)
+        with urllib.request.urlopen(url, timeout=1) as response:
+            return response.status == 200
+    except (OSError, urllib.error.URLError):
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Manual start/stop of local Metal models. No Docker required.",
+        epilog="No login autostart, request-triggered start, or automatic restart. "
+               "Logs: ~/.local/state/local-models/<model>.log",
+    )
+    parser.add_argument("model", choices=MODELS)
+    parser.add_argument("action", choices=("start", "stop", "status"))
+    args = parser.parse_args()
+    name = args.model
+    config = MODELS[name]
+    port = config["port"]
+    health = config["health"]
+    label = "com.willhard.local-model." + name
+    domain = "gui/%d" % os.getuid()
+    target = domain + "/" + label
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (STATE / (name + ".lock")).open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        job = launchctl("print", target, check=False)
+        loaded = job.returncode == 0
+        running = loaded and "\n\tpid = " in job.stdout
+        if args.action == "status":
+            state = "running" if running and ready(port, health) else "starting" if running else "stopped"
+            print("%s: %s (http://127.0.0.1:%d)" % (name, state, port))
+            if loaded and not running:
+                for line in job.stdout.splitlines():
+                    if "last exit code" in line or "last terminating signal" in line:
+                        print(line.strip())
+            return
+        if args.action == "stop":
+            if loaded:
+                stop_job(target)
+            print(name + ": stopped")
+            return
+        if running:
+            if ready(port, health):
+                print(name + ": already running")
+                return
+        else:
+            if loaded:
+                stop_job(target)
+            required = config["required"]
+            if not required.exists():
+                raise RuntimeError("Missing file: " + str(required))
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    probe.bind(("127.0.0.1", port))
+                except OSError as error:
+                    raise RuntimeError("Port %d is occupied; no process was stopped" % port) from error
+            log = str(STATE / (name + ".log"))
+            plist = STATE / (name + ".plist")
+            plist_config = {
+                "Label": label,
+                "ProgramArguments": [*config["command"], "--host", "127.0.0.1", "--port", str(port)],
+                "RunAtLoad": True,
+                "KeepAlive": False,
+                "ExitTimeOut": 30,
+                "StandardOutPath": log,
+                "StandardErrorPath": log,
+                "WorkingDirectory": str(HOME),
+            }
+            # Deliberately outside ~/Library/LaunchAgents: only explicit start loads this job.
+            with plist.open("wb") as output:
+                plistlib.dump(plist_config, output)
+            launchctl("bootstrap", domain, str(plist))
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            if ready(port, health):
+                print("%s: running (http://127.0.0.1:%d)" % (name, port))
+                return
+            job = launchctl("print", target, check=False)
+            if job.returncode or "state = not running" in job.stdout:
+                break
+            time.sleep(0.5)
+        launchctl("bootout", target, check=False)
+        raise RuntimeError("%s failed to become ready; see %s" % (name, STATE / (name + ".log")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(str(error), file=sys.stderr)
+        if isinstance(error, subprocess.CalledProcessError):
+            print(error.stderr.strip(), file=sys.stderr)
+        sys.exit(1)

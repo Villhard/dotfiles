@@ -1,0 +1,3 @@
+#!/bin/sh
+D="$HOME/.local/share/notes-search"
+cd "$D" && exec "$D/venv/bin/python" cli.py "$@"
