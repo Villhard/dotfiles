@@ -496,16 +496,6 @@
     "when": "usagePageOpen && !isMac"
   },
   {
-    "key": "ctrl+h",
-    "command": "workspace.focusPrevious",
-    "when": "!terminalFocus"
-  },
-  {
-    "key": "ctrl+l",
-    "command": "workspace.focusNext",
-    "when": "!terminalFocus"
-  },
-  {
     "key": "ctrl+j",
     "command": "thread.next",
     "when": "!terminalFocus"
@@ -534,80 +524,5 @@
     "key": "ctrl+i",
     "command": "thread.recent.next",
     "when": "!terminalFocus"
-  },
-  {
-    "key": "j",
-    "command": "thread.nextTurn",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "k",
-    "command": "thread.previousTurn",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "shift+j",
-    "command": "thread.next",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "shift+k",
-    "command": "thread.previous",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "h",
-    "command": "navigation.back",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "l",
-    "command": "navigation.forward",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "n",
-    "command": "chat.new",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "/",
-    "command": "chat.find",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "f",
-    "command": "filePicker.toggle",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "b",
-    "command": "sidebar.toggle",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "d",
-    "command": "diff.toggle",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "m",
-    "command": "modelPicker.toggle",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "e",
-    "command": "thread.settle",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "p",
-    "command": "thread.pin",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
-  },
-  {
-    "key": "u",
-    "command": "thread.toggleRead",
-    "when": "!editableFocus && !terminalFocus && !previewFocus && !usagePageOpen"
   }
 ]
