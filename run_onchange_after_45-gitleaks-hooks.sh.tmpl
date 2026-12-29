@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# hook hash: {{ include ".chezmoitemplates/gitleaks-pre-commit" | sha256sum }}
+{{- if .ci }}
+exit 0
+{{- end }}
+
+can_replace() {
+  [[ ! -L "$1" ]] || return 1
+  [[ -e "$1" ]] || return 0
+  [[ -f "$1" ]] || return 1
+  grep -Fxq '# managed-by: dotfiles-gitleaks-hook' "$1" && return 0
+  # Exact legacy "gitleaks protect --staged" hooks, with and without --config.
+  case "$(git hash-object "$1")" in
+    18643f0e23ec12eed6512c7829acbeed9ead3ca4|a603ef2e52e4299531ae8cd73d21ce5053a18226) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+install_hook() (
+  cd "$1"
+  [[ "$(git rev-parse --show-toplevel 2>/dev/null)" -ef "$PWD" ]] || return 0
+  hook=$(git rev-parse --git-path hooks/pre-commit)
+  if ! can_replace "$hook"; then
+    echo "Refusing to overwrite an unrelated hook in $PWD ($hook)" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$hook")"
+  tmp=$(mktemp "$hook.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  cat > "$tmp" <<'HOOK'
+{{ include ".chezmoitemplates/gitleaks-pre-commit" -}}
+HOOK
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$hook"
+)
+
+for repo in "$HOME/.local/share/chezmoi" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
+  if [[ -d "$repo" ]]; then
+    install_hook "$repo"
+  fi
+done

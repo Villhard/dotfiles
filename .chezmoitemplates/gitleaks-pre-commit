@@ -1,0 +1,17 @@
+#!/bin/sh
+# managed-by: dotfiles-gitleaks-hook
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "Commit blocked: install gitleaks and make it available in PATH." >&2
+  exit 1
+fi
+
+set -- git --pre-commit --staged
+if [ -f .gitleaks.toml ]; then
+  set -- "$@" --config .gitleaks.toml
+elif [ "$PWD" -ef "$HOME/.local/share/chezmoi" ] || [ -f .chezmoitemplates/gitleaks-pre-commit ]; then
+  echo "Commit blocked: missing .gitleaks.toml in dotfiles." >&2
+  exit 1
+fi
+exec gitleaks "$@" --redact --no-banner
