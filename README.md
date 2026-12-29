@@ -1,40 +1,40 @@
 # dotfiles
 
-Public macOS dotfiles managed by [chezmoi](https://www.chezmoi.io/).
+Публичные macOS dotfiles, управляемые через [chezmoi](https://www.chezmoi.io/).
 
-Part of a 3-repo public setup alongside [Villhard/nvim](https://github.com/Villhard/nvim) and [Villhard/mono-theme](https://github.com/Villhard/mono-theme).
+Часть связки из 3 публичных репозиториев вместе с [Villhard/nvim](https://github.com/Villhard/nvim) и [Villhard/mono-theme](https://github.com/Villhard/mono-theme).
 
-## Bootstrap on a new Mac
+## Быстрый старт на новом Mac
 
 ```bash
-# 1. Install Homebrew and base tools
+# 1. Поставить Homebrew и базовые инструменты
 brew install chezmoi bitwarden-cli rclone restic
 
-# 2. Apply dotfiles (answer 'y' to the personal prompt only if you have SSH access to private repos)
+# 2. Применить dotfiles (отвечать 'y' на вопрос про personal только при наличии SSH-доступа к приватным репо)
 chezmoi init --apply Villhard/dotfiles
 
-# 3. Sync API keys and RESTIC_PASSWORD from Bitwarden into ~/.config/secrets/ (0600)
+# 3. Выгрузить API-ключи и RESTIC_PASSWORD из Bitwarden в ~/.config/secrets/ (0600)
 bw login
 secrets-sync
 
-# 4. Verify everything
+# 4. Проверить состояние системы
 dotfiles-doctor
 ```
 
-## Structure
+## Что внутри
 
 - **Shell:** `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.p10k.zsh`
-- **Git & CLI:** `~/.gitconfig`, `~/.config/git/ignore`, `ghostty`, `bat`, `eza`, `ripgrep`, `mise`, `gh`, `cua-driver`
-- **AI agents:** `opencode.jsonc`, `T3 Code` (`keybindings.json` + partial `modify_` for `settings.json`), partial `modify_` for `Codex` (`config.toml`) and `Antigravity/Gemini` (`mcp_config.json`), `skillshare` sync hook (when `personal = true`)
-- **macOS & packages:** curated `Brewfile` + `macos-defaults.sh` (`run_onchange_` hooks)
-- **Scripts (`~/.local/bin/`):**
-  - `secrets-sync` — syncs hidden custom fields from Bitwarden into `~/.config/secrets/env` (`0600`)
-  - `backup-mac` — encrypted offsite backup via `restic` + `rclone` (with safe SQLite `VACUUM INTO` staging)
-  - `dotfiles-doctor` — single-command health check for secrets, chezmoi, Brewfile, mono-theme, git repos, and restic
-- **External repos:** `Villhard/nvim`, `Villhard/mono-theme`, Oh My Zsh + plugins (plus optional private repos when `personal = true`)
+- **Git и CLI:** `~/.gitconfig`, `~/.config/git/ignore`, `ghostty`, `bat`, `eza`, `ripgrep`, `mise`, `gh/config.yml`, `cua-driver`
+- **Агентские конфиги:** `opencode.jsonc`, `T3 Code` (`keybindings.json` + частичный `modify_` для `settings.json`), частичные `modify_` для `Codex` (`config.toml`) и `Antigravity/Gemini` (`mcp_config.json`), хук `skillshare sync` (при `personal = true`)
+- **macOS и пакеты:** курированный `Brewfile` и `macos-defaults` (хуки `run_onchange_`)
+- **Скрипты (`~/.local/bin/`):**
+  - `secrets-sync` — выгружает hidden-поля из Bitwarden в `~/.config/secrets/env` (`0600`)
+  - `backup-mac` — зашифрованный офсайт-бэкап через `restic` + `rclone` (с безопасным снятием SQLite через `VACUUM INTO`)
+  - `dotfiles-doctor` — единая проверка секретов, `chezmoi`, `Brewfile`, `mono-theme`, всех git-репозиториев и `restic`
+- **Внешние репо:** `Villhard/nvim`, `Villhard/mono-theme`, Oh My Zsh и плагины (плюс опциональные приватные репо при `personal = true`)
 
-## Security
+## Безопасность
 
-- No secret values are ever stored in this repository.
-- `chezmoi` enforces `add.secrets = "error"`.
-- Local `pre-commit` hook and GitHub Actions CI run `gitleaks` with custom rules (`.gitleaks.toml`).
+- Значения секретов и ключей никогда не хранятся в этом репозитории.
+- В `chezmoi` включено `add.secrets = "error"`.
+- Локальный `pre-commit` хук и GitHub Actions CI прогоняют `gitleaks` с кастомными правилами (`.gitleaks.toml`).
