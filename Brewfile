@@ -90,7 +90,6 @@ cask "font-jetbrains-mono-nerd-font"
 # Desktop apps
 cask "blip"
 cask "codex"
-cask "dbeaver-community"
 cask "discord"
 cask "firefox"
 cask "ghostty"
