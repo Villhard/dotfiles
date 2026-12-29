@@ -8,8 +8,8 @@ exit 0
 {{- end }}
 
 if ! command -v brew >/dev/null 2>&1; then
-  echo "Homebrew not found; skipping brew bundle."
-  exit 0
+  echo "Homebrew not found; cannot install packages from Brewfile." >&2
+  exit 1
 fi
 
 BREWFILE="{{ .chezmoi.sourceDir }}/Brewfile"

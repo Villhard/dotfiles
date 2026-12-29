@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Partially manage ~/.gemini/config/mcp_config.json (ensure cua-driver MCP entry)."""
+
+import json
+import sys
+
+HOME_DIR = "{{ .chezmoi.homeDir }}"
+
+
+def fail(message):
+    print(f"modify_mcp_config: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+raw = sys.stdin.read().strip()
+if raw:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        fail(f"invalid JSON input: {exc}")
+else:
+    data = {}
+
+if not isinstance(data, dict):
+    fail(f"top-level JSON must be an object, got {type(data).__name__}")
+
+servers = data.setdefault("mcpServers", {})
+if not isinstance(servers, dict):
+    fail(f"mcpServers must be a JSON object, got {type(servers).__name__}")
+
+entry = servers.setdefault("cua-driver", {})
+if not isinstance(entry, dict):
+    fail(f"mcpServers.cua-driver must be a JSON object, got {type(entry).__name__}")
+
+entry.update({
+    "command": f"{HOME_DIR}/.local/bin/cua-driver",
+    "args": ["mcp"],
+})
+
+sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")

@@ -41,7 +41,35 @@ MANAGED = {
     },
 }
 
+
+def fail(message):
+    print(f"modify_settings: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def merge(existing, managed, path):
+    if isinstance(managed, dict):
+        if not isinstance(existing, dict):
+            fail(f"{path or 'root'} must be a JSON object, got {type(existing).__name__}")
+        merged = dict(existing)
+        for key, value in managed.items():
+            child = f"{path}.{key}" if path else key
+            merged[key] = merge(merged[key], value, child) if key in merged else value
+        return merged
+    return managed
+
+
 raw = sys.stdin.read().strip()
-data = json.loads(raw) if raw else {}
-data.update(MANAGED)
-sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+if raw:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        fail(f"invalid JSON input: {exc}")
+else:
+    data = {}
+
+if not isinstance(data, dict):
+    fail(f"top-level JSON must be an object, got {type(data).__name__}")
+
+result = merge(data, MANAGED, "")
+sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")

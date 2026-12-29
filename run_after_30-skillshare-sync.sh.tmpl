@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{{- if or .ci (not .personal) }}
+echo "Skipping skillshare sync (CI or non-personal)."
+exit 0
+{{- end }}
+
+SKILLSHARE_DIR="$HOME/.config/skillshare"
+CONFIG_FILE="$SKILLSHARE_DIR/config.yaml"
+EXAMPLE_FILE="$SKILLSHARE_DIR/config.example.yaml"
+
+if [[ ! -f "$CONFIG_FILE" && -f "$EXAMPLE_FILE" ]]; then
+  sed "s|~/|$HOME/|g" "$EXAMPLE_FILE" > "$CONFIG_FILE"
+  echo "Generated $CONFIG_FILE from config.example.yaml"
+fi
+
+if ! command -v skillshare >/dev/null 2>&1; then
+  echo "skillshare not found; install it from Brewfile." >&2
+  exit 1
+fi
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "skillshare config not found: $CONFIG_FILE" >&2
+  exit 1
+fi
+
+skillshare sync
