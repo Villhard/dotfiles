@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# plist hash: {{ include "Library/LaunchAgents/com.willhard.restic-backup.plist.tmpl" | sha256sum }}
+
+{{- if or .ci (not .personal) }}
+exit 0
+{{- end }}
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  exit 0
+fi
+
+PLIST_PATH="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
+if [[ ! -f "$PLIST_PATH" ]]; then
+  exit 0
+fi
+
+mkdir -p "$HOME/Library/Logs"
+launchctl bootout "gui/$(id -u)/com.willhard.restic-backup" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"

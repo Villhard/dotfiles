@@ -10,7 +10,6 @@ set -euo pipefail
 export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
 
-STAGING_DIR="$HOME/.cache/restic-staging"
 CMD="${1:-run}"
 
 require_setup() {
@@ -29,20 +28,25 @@ require_setup() {
   fi
 }
 
-cleanup() {
-  rm -rf "$STAGING_DIR"
-}
-trap cleanup EXIT
-
 stage_sqlite() {
   local src="$1"
   local dst_name="$2"
-  if [[ -f "$src" ]] && command -v sqlite3 >/dev/null 2>&1; then
-    mkdir -p "$STAGING_DIR"
-    chmod 700 "$STAGING_DIR"
-    rm -f "$STAGING_DIR/$dst_name"
-    sqlite3 "$src" "VACUUM INTO '$STAGING_DIR/$dst_name';"
-    chmod 600 "$STAGING_DIR/$dst_name"
+  if [[ -f "$src" ]]; then
+    if ! command -v sqlite3 >/dev/null 2>&1; then
+      echo "Error: sqlite3 is required to stage $src" >&2
+      exit 1
+    fi
+    local dst="$STAGING_DIR/$dst_name"
+    local escaped_dst="${dst//\'/\'\'}"
+    rm -f -- "$dst"
+    sqlite3 -cmd ".timeout 10000" "$src" "VACUUM INTO '$escaped_dst';"
+    chmod 600 "$dst"
+    local integrity
+    integrity="$(sqlite3 -readonly "$dst" 'PRAGMA integrity_check;')"
+    if [[ "$integrity" != "ok" ]]; then
+      echo "Error: SQLite integrity check failed for $src: $integrity" >&2
+      exit 1
+    fi
   fi
 }
 
@@ -62,6 +66,10 @@ case "$CMD" in
     exit 0
     ;;
   run)
+    umask 077
+    mkdir -p "$HOME/.cache"
+    STAGING_DIR=$(mktemp -d "$HOME/.cache/restic-staging.XXXXXXXX")
+    trap 'rm -rf -- "$STAGING_DIR"' EXIT
     ;;
   *)
     echo "Unknown command: $CMD (expected: run | init | snapshots | check)" >&2
@@ -107,6 +115,8 @@ fi
 
 restic backup \
   --verbose \
+  --tag mac-backup \
+  --group-by host,tags \
   --exclude '.DS_Store' \
   --exclude "$HOME/.t3/userdata/statev2.sqlite*" \
   --exclude "$HOME/.t3/userdata/secrets" \
@@ -121,6 +131,9 @@ restic backup \
   "${BACKUP_PATHS[@]}"
 
 restic forget \
+  --tag mac-backup \
+  --host "$(hostname)" \
+  --group-by host,tags \
   --keep-daily 7 \
   --keep-weekly 4 \
   --keep-monthly 6 \

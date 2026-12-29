@@ -4,6 +4,12 @@ Brewfile
 .github
 .github/**
 .gitignore
+tests
+tests/**
 {{- if not .personal }}
 run_onchange_after_30-skillshare-sync.sh.tmpl
+{{- end }}
+{{- if or .ci (not .personal) }}
+Library/LaunchAgents/com.willhard.restic-backup.plist
+run_onchange_after_50-restic-launchagent.sh.tmpl
 {{- end }}
