@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Partially manage ~/.t3/userdata/settings.json without touching machine-local overrides."""
+
+import json
+import sys
+
+MANAGED = {
+    "favorites": [
+        {"provider": "codex", "model": "gpt-6.3-astra"},
+        {"provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash"},
+        {"provider": "antigravity", "model": "gemini-4-neon"},
+        {"provider": "opencode", "model": "subq/subq-savant-latest"},
+    ],
+    "defaultModelSelection": {
+        "instanceId": "antigravity",
+        "model": "gemini-4-neon",
+        "options": [{"id": "thought_level", "value": "medium"}],
+    },
+    "fallbackModelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-6.2-sol",
+    },
+    "textGenerationModelSelection": {
+        "instanceId": "opencode",
+        "model": "subq/subq-savant-latest",
+    },
+    "idleCompaction": "onReturn",
+    "requireConnectDeviceApproval": True,
+    "sidebarAutoSettleKeepPullRequests": True,
+    "providerInstances": {
+        "antigravity": {"driver": "antigravity", "enabled": True, "usageAccess": "allowed"},
+        "opencode": {"driver": "opencode", "enabled": True, "usageAccess": "allowed"},
+        "claudeAgent": {"driver": "claudeAgent", "enabled": False},
+        "codex": {"driver": "codex", "usageAccess": "allowed"},
+        "cursor": {
+            "driver": "cursor",
+            "displayName": "Grok Build",
+            "enabled": False,
+            "usageAccess": "allowed",
+        },
+    },
+}
+
+raw = sys.stdin.read().strip()
+data = json.loads(raw) if raw else {}
+data.update(MANAGED)
+sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")

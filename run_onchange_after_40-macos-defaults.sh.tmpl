@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{{- if .ci }}
+echo "CI mode: skipping macOS defaults."
+exit 0
+{{- end }}
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  exit 0
+fi
+
+# Keyboard: fast repeat, disable press-and-hold accent menu, disable auto-substitutions
+defaults write NSGlobalDomain KeyRepeat -int 2
+defaults write NSGlobalDomain InitialKeyRepeat -int 15
+defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
+defaults write NSGlobalDomain NSAutomaticSpellingCorrectionEnabled -bool false
+defaults write NSGlobalDomain NSAutomaticQuoteSubstitutionEnabled -bool false
+defaults write NSGlobalDomain NSAutomaticDashSubstitutionEnabled -bool false
+
+# Dock: always visible, compact icons, no recent apps
+defaults write com.apple.dock autohide -bool false
+defaults write com.apple.dock tilesize -int 16
+defaults write com.apple.dock show-recents -bool false
+
+# Finder: list view by default
+defaults write com.apple.finder FXPreferredViewStyle -string "Nlsv"
+
+killall Dock >/dev/null 2>&1 || true

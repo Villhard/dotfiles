@@ -1,0 +1,20 @@
+{{/* chezmoi:modify-template */}}
+{{- $data := dict -}}
+{{- if .chezmoi.stdin -}}
+{{-   $data = fromToml .chezmoi.stdin -}}
+{{- end -}}
+{{- $data = setValueAtPath "approval_policy" "on-request" $data -}}
+{{- $data = setValueAtPath "approvals_reviewer" "auto_review" $data -}}
+{{- $data = setValueAtPath "default_permissions" ":workspace" $data -}}
+{{- $data = setValueAtPath "model" "gpt-6.3-astra" $data -}}
+{{- $data = setValueAtPath "model_reasoning_effort" "medium" $data -}}
+{{- $data = setValueAtPath "service_tier" "default" $data -}}
+{{- $data = setValueAtPath (list "desktop" "followUpQueueMode") "steer" $data -}}
+{{- $data = setValueAtPath (list "desktop" "conversationDetailMode") "STEPS_COMMANDS" $data -}}
+{{- $data = setValueAtPath (list "desktop" "ambient-suggestions-enabled") true $data -}}
+{{- $data = setValueAtPath (list "desktop" "appearanceLightCodeThemeId") "raycast" $data -}}
+{{- $data = setValueAtPath (list "desktop" "appearanceDarkCodeThemeId") "raycast" $data -}}
+{{- $data = setValueAtPath (list "desktop" "accessibilityHighContrast") "system" $data -}}
+{{- $data = setValueAtPath (list "mcp_servers" "cua-driver" "command") (printf "%s/.local/bin/cua-driver" .chezmoi.homeDir) $data -}}
+{{- $data = setValueAtPath (list "mcp_servers" "cua-driver" "args") (list "mcp") $data -}}
+{{- toToml $data -}}

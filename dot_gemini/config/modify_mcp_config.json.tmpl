@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Partially manage ~/.gemini/config/mcp_config.json (ensure cua-driver MCP entry)."""
+
+import json
+import sys
+
+HOME_DIR = "{{ .chezmoi.homeDir }}"
+
+raw = sys.stdin.read().strip()
+data = json.loads(raw) if raw else {}
+servers = data.setdefault("mcpServers", {})
+servers["cua-driver"] = {
+    "command": f"{HOME_DIR}/.local/bin/cua-driver",
+    "args": ["mcp"],
+}
+sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
