@@ -34,7 +34,7 @@ jobs:
           CI: "true"
         run: |
           chezmoi apply --source="$GITHUB_WORKSPACE" --verbose
-          status="$(chezmoi status --exclude=externals,scripts)"
+          status="$(chezmoi status --source="$GITHUB_WORKSPACE" --exclude=externals,scripts)"
           if [[ -n "$status" ]]; then
             echo "chezmoi status is not empty after re-apply:" >&2
             echo "$status" >&2

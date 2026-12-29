@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$root"
-chezmoi execute-template < run_onchange_after_45-gitleaks-hooks.sh.tmpl > "$tmp/install"
+chezmoi execute-template --source="$root" --override-data '{"ci":false}' < "$root/run_onchange_after_45-gitleaks-hooks.sh.tmpl" > "$tmp/install"
 export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 repo="$HOME/.local/share/chezmoi"

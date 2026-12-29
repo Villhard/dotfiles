@@ -106,6 +106,8 @@ PY
       warn "~/.config/secrets/.managed-keys.json check failed${err_msg:+: $err_msg}"
     fi
   fi
+else
+  warn "~/.config/secrets/.managed-keys.json missing (run 'secrets-sync')"
 fi
 
 echo "=== 2. chezmoi ==="
