@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+DOCTOR="${DOCTOR:-$REPO_ROOT/private_dot_local/bin/executable_dotfiles-doctor}"
+TEMPLATE_SRC="$REPO_ROOT/.chezmoitemplates/gitleaks-pre-commit"
+
+if [[ ! -f "$DOCTOR" ]]; then
+  echo "FAIL: dotfiles-doctor script not found at $DOCTOR" >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$TMP_DIR"' EXIT
+
+TEST_HOME="$TMP_DIR/home"
+FAKE_BIN="$TMP_DIR/bin"
+REMOTES_DIR="$TMP_DIR/remotes"
+mkdir -p \
+  "$FAKE_BIN" \
+  "$REMOTES_DIR" \
+  "$TEST_HOME/.config/secrets" \
+  "$TEST_HOME/.config/mono-theme" \
+  "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates" \
+  "$TEST_HOME/Library/LaunchAgents"
+
+# Secrets fixture (synthetic test data only)
+chmod 700 "$TEST_HOME/.config/secrets"
+printf 'export DUMMY=1\n' > "$TEST_HOME/.config/secrets/env"
+printf 'test-only-passphrase\n' > "$TEST_HOME/.config/secrets/restic_password"
+printf '["restic_password"]\n' > "$TEST_HOME/.config/secrets/.managed-keys.json"
+chmod 600 \
+  "$TEST_HOME/.config/secrets/env" \
+  "$TEST_HOME/.config/secrets/restic_password" \
+  "$TEST_HOME/.config/secrets/.managed-keys.json"
+
+# Brewfile, hook template, mono-theme script, LaunchAgent plist
+printf 'brew "git"\n' > "$TEST_HOME/.local/share/chezmoi/Brewfile"
+cp "$TEMPLATE_SRC" "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates/gitleaks-pre-commit"
+cat > "$TEST_HOME/.config/mono-theme/mono.py" <<'PY'
+import sys
+if "--check" in sys.argv:
+    sys.exit(0)
+sys.exit(1)
+PY
+printf '<plist version="1.0"><dict/></plist>\n' > "$TEST_HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
+
+# Synthetic git repos with local bare upstreams
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+make_repo() {
+  local repo_path="$1"
+  local name
+  name="$(basename "$repo_path")"
+  local bare="$REMOTES_DIR/$name.git"
+
+  mkdir -p "$repo_path"
+  git init -q --bare "$bare"
+  git init -q "$repo_path"
+  git -C "$repo_path" config user.name "Test User"
+  git -C "$repo_path" config user.email "test@example.com"
+  if [[ ! -f "$repo_path/README.md" ]]; then
+    printf '# %s\n' "$name" > "$repo_path/README.md"
+  fi
+  git -C "$repo_path" add -A
+  git -C "$repo_path" commit -qm "initial"
+  git -C "$repo_path" remote add origin "$bare"
+  local branch
+  branch="$(git -C "$repo_path" rev-parse --abbrev-ref HEAD)"
+  git -C "$repo_path" push -qu origin "$branch"
+}
+
+for r in \
+  "$TEST_HOME/.local/share/chezmoi" \
+  "$TEST_HOME/.config/nvim" \
+  "$TEST_HOME/.config/mono-theme" \
+  "$TEST_HOME/.config/skillshare" \
+  "$TEST_HOME/Documents/notes"; do
+  make_repo "$r"
+done
+
+install_test_hooks() {
+  for r in \
+    "$TEST_HOME/.local/share/chezmoi" \
+    "$TEST_HOME/.config/nvim" \
+    "$TEST_HOME/.config/mono-theme"; do
+    local hook_rel
+    hook_rel="$(git -C "$r" rev-parse --git-path hooks/pre-commit)"
+    local hook_path="$r/$hook_rel"
+    mkdir -p "$(dirname "$hook_path")"
+    cp "$TEMPLATE_SRC" "$hook_path"
+    chmod 755 "$hook_path"
+  done
+}
+install_test_hooks
+
+# Fake CLI binaries
+cat > "$FAKE_BIN/chezmoi" <<'SH'
+#!/usr/bin/env bash
+rc="${FAKE_CHEZMOI_RC:-0}"
+if [[ "$rc" -ne 0 ]]; then
+  echo "chezmoi: simulated error" >&2
+  exit "$rc"
+fi
+exit 0
+SH
+
+cat > "$FAKE_BIN/brew" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+
+cat > "$FAKE_BIN/rclone" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "listremotes" ]]; then
+  echo "yandex:"
+  exit 0
+fi
+exit 0
+SH
+
+cat > "$FAKE_BIN/plutil" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+
+cat > "$FAKE_BIN/gitleaks" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+
+cat > "$FAKE_BIN/launchctl" <<'SH'
+#!/usr/bin/env bash
+mode="${FAKE_LAUNCHCTL_MODE:-ok_never}"
+case "$mode" in
+  ok_never)
+    cat <<'EOF'
+gui/501/com.willhard.restic-backup = {
+	runs = 0
+	last exit code = (never exited)
+}
+EOF
+    exit 0
+    ;;
+  unloaded)
+    echo "Could not find service \"com.willhard.restic-backup\"" >&2
+    exit 1
+    ;;
+  nonzero_exit)
+    cat <<'EOF'
+gui/501/com.willhard.restic-backup = {
+	runs = 1
+	last exit code = 1
+}
+EOF
+    exit 0
+    ;;
+  *)
+    echo "unknown launchctl mode: $mode" >&2
+    exit 2
+    ;;
+esac
+SH
+
+cat > "$FAKE_BIN/restic" <<'SH'
+#!/usr/bin/env bash
+mode="${FAKE_RESTIC_MODE:-ok}"
+case "$mode" in
+  ok)
+    ts="$(python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=2)).isoformat())')"
+    printf '[{"group_key":{"tags":["mac-backup"]},"snapshots":[{"time":"%s","short_id":"aaaa1111"}]}]\n' "$ts"
+    exit 0
+    ;;
+  stale)
+    ts="$(python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=37)).isoformat())')"
+    printf '[{"group_key":{"tags":["mac-backup"]},"snapshots":[{"time":"%s","short_id":"bbbb2222"}]}]\n' "$ts"
+    exit 0
+    ;;
+  empty)
+    printf '[]\n'
+    exit 0
+    ;;
+  auth_err)
+    echo "Fatal: wrong password or no key found" >&2
+    exit 1
+    ;;
+  *)
+    echo "unknown restic mode: $mode" >&2
+    exit 2
+    ;;
+esac
+SH
+
+chmod 755 "$FAKE_BIN"/*
+
+run_doctor() {
+  local out_file="$1"
+  shift
+  local rc=0
+  env \
+    HOME="$TEST_HOME" \
+    PATH="$FAKE_BIN:$PATH" \
+    RESTIC_REPOSITORY="rclone:yandex:backups/mac-restic" \
+    RESTIC_PASSWORD_FILE="$TEST_HOME/.config/secrets/restic_password" \
+    RESTIC_MAX_AGE_HOURS="36" \
+    "$@" \
+    bash "$DOCTOR" >"$out_file" 2>&1 || rc=$?
+  return "$rc"
+}
+
+passed=0
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+# 1. chezmoi status error (exit 1) with empty stdout
+echo "[1/8] chezmoi status failure with empty stdout..."
+out="$TMP_DIR/t1.out"
+if run_doctor "$out" FAKE_CHEZMOI_RC=1; then
+  cat "$out" >&2
+  fail "scenario 1: expected non-zero exit when chezmoi status fails"
+fi
+grep -q 'chezmoi status failed' "$out" || { cat "$out" >&2; fail "scenario 1: missing chezmoi failure warning"; }
+passed=$((passed + 1))
+
+# 2. Snapshot 37h old
+echo "[2/8] stale restic snapshot (37h old)..."
+out="$TMP_DIR/t2.out"
+if run_doctor "$out" FAKE_RESTIC_MODE=stale; then
+  cat "$out" >&2
+  fail "scenario 2: expected non-zero exit for 37h old snapshot"
+fi
+grep -q 'stale' "$out" || { cat "$out" >&2; fail "scenario 2: missing stale warning"; }
+passed=$((passed + 1))
+
+# 3. Empty JSON array [] from restic
+echo "[3/8] empty restic snapshot array..."
+out="$TMP_DIR/t3.out"
+if run_doctor "$out" FAKE_RESTIC_MODE=empty; then
+  cat "$out" >&2
+  fail "scenario 3: expected non-zero exit for empty restic snapshots"
+fi
+grep -q "no restic snapshots found for tag 'mac-backup'" "$out" || { cat "$out" >&2; fail "scenario 3: missing empty snapshots warning"; }
+passed=$((passed + 1))
+
+# 4. restic auth error (exit 1) and output does NOT suggest backup-mac init
+echo "[4/8] restic auth error without suggesting backup-mac init..."
+out="$TMP_DIR/t4.out"
+if run_doctor "$out" FAKE_RESTIC_MODE=auth_err; then
+  cat "$out" >&2
+  fail "scenario 4: expected non-zero exit on restic auth error"
+fi
+grep -q 'restic failed' "$out" || { cat "$out" >&2; fail "scenario 4: missing restic failed warning"; }
+if grep -q 'backup-mac init' "$out"; then
+  cat "$out" >&2
+  fail "scenario 4: output must NOT suggest 'backup-mac init' on auth error"
+fi
+passed=$((passed + 1))
+
+# 5. Unregistered LaunchAgent (launchctl print -> exit 1)
+echo "[5/8] unregistered LaunchAgent..."
+out="$TMP_DIR/t5.out"
+if run_doctor "$out" FAKE_LAUNCHCTL_MODE=unloaded; then
+  cat "$out" >&2
+  fail "scenario 5: expected non-zero exit for unloaded LaunchAgent"
+fi
+grep -q 'LaunchAgent not loaded' "$out" || { cat "$out" >&2; fail "scenario 5: missing LaunchAgent not loaded warning"; }
+passed=$((passed + 1))
+
+# 6. Non-zero last exit code = 1 in LaunchAgent
+echo "[6/8] LaunchAgent non-zero last exit code..."
+out="$TMP_DIR/t6.out"
+if run_doctor "$out" FAKE_LAUNCHCTL_MODE=nonzero_exit; then
+  cat "$out" >&2
+  fail "scenario 6: expected non-zero exit for LaunchAgent last exit code = 1"
+fi
+grep -q 'LaunchAgent last exit code = 1' "$out" || { cat "$out" >&2; fail "scenario 6: missing last exit code warning"; }
+passed=$((passed + 1))
+
+# 7. Missing / non-executable pre-commit hook in one of the 3 public repos
+echo "[7/8] missing and non-executable pre-commit hook in public repo..."
+nvim_hook="$TEST_HOME/.config/nvim/$(git -C "$TEST_HOME/.config/nvim" rev-parse --git-path hooks/pre-commit)"
+chmod 644 "$nvim_hook"
+out="$TMP_DIR/t7a.out"
+if run_doctor "$out"; then
+  cat "$out" >&2
+  fail "scenario 7a: expected non-zero exit for non-executable pre-commit hook"
+fi
+grep -q 'pre-commit hook is not executable' "$out" || { cat "$out" >&2; fail "scenario 7a: missing non-executable hook warning"; }
+
+rm -f "$nvim_hook"
+out="$TMP_DIR/t7b.out"
+if run_doctor "$out"; then
+  cat "$out" >&2
+  fail "scenario 7b: expected non-zero exit for missing pre-commit hook"
+fi
+grep -q 'pre-commit hook missing' "$out" || { cat "$out" >&2; fail "scenario 7b: missing hook warning"; }
+install_test_hooks
+passed=$((passed + 1))
+
+# 8. Completely healthy environment
+echo "[8/8] healthy environment..."
+out="$TMP_DIR/t8.out"
+if ! run_doctor "$out"; then
+  cat "$out" >&2
+  fail "scenario 8: expected exit 0 for healthy environment"
+fi
+grep -q 'All checks passed.' "$out" || { cat "$out" >&2; fail "scenario 8: missing 'All checks passed.'"; }
+passed=$((passed + 1))
+
+echo "PASS: all $passed/8 dotfiles-doctor tests succeeded."
