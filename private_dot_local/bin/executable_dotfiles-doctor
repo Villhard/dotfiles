@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Health check for dotfiles, Homebrew, mono-theme, git repos, secrets, and restic backups.
+set -euo pipefail
+
+issues=0
+warn() {
+  echo "  [WARN] $*"
+  issues=$((issues + 1))
+}
+ok() {
+  echo "  [OK]   $*"
+}
+
+echo "=== 1. Secrets ==="
+if [[ -f "$HOME/.config/secrets/env" ]]; then
+  mode=$(stat -f '%Lp' "$HOME/.config/secrets/env" 2>/dev/null || stat -c '%a' "$HOME/.config/secrets/env")
+  if [[ "$mode" == "600" ]]; then
+    ok "~/.config/secrets/env present (mode $mode)"
+  else
+    warn "~/.config/secrets/env has mode $mode (expected 600)"
+  fi
+else
+  warn "~/.config/secrets/env missing (run 'secrets-sync')"
+fi
+
+echo "=== 2. chezmoi ==="
+if command -v chezmoi >/dev/null 2>&1; then
+  status=$(chezmoi status --exclude=externals 2>/dev/null || true)
+  if [[ -z "$status" ]]; then
+    ok "no drift"
+  else
+    warn "chezmoi drift detected:"
+    echo "$status" | sed 's/^/         /'
+  fi
+else
+  warn "chezmoi not installed"
+fi
+
+echo "=== 3. Homebrew Brewfile ==="
+BREWFILE="$HOME/.local/share/chezmoi/Brewfile"
+if command -v brew >/dev/null 2>&1 && [[ -f "$BREWFILE" ]]; then
+  if brew bundle check --file="$BREWFILE" --no-upgrade >/dev/null 2>&1; then
+    ok "Brewfile satisfied"
+  else
+    warn "Brewfile has missing entries (run: brew bundle check --file=$BREWFILE --no-upgrade --verbose)"
+  fi
+else
+  warn "brew or Brewfile missing"
+fi
+
+echo "=== 4. mono-theme ==="
+if [[ -f "$HOME/.config/mono-theme/mono.py" ]]; then
+  if python3 "$HOME/.config/mono-theme/mono.py" --check >/dev/null 2>&1; then
+    ok "all theme targets match palette.toml"
+  else
+    warn "mono-theme drift detected (run: python3 ~/.config/mono-theme/mono.py)"
+  fi
+fi
+
+echo "=== 5. Git repositories ==="
+REPOS=(
+  "$HOME/.local/share/chezmoi"
+  "$HOME/.config/nvim"
+  "$HOME/.config/mono-theme"
+  "$HOME/.config/skillshare"
+  "$HOME/Documents/notes"
+)
+for repo in "${REPOS[@]}"; do
+  name=$(basename "$repo")
+  if [[ ! -d "$repo/.git" ]]; then
+    warn "$name ($repo): not a git repo"
+    continue
+  fi
+  dirty=$(git -C "$repo" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+  ahead=$(git -C "$repo" rev-list --count '@{u}..HEAD' 2>/dev/null || echo "?")
+  if [[ "$dirty" == "0" && "$ahead" == "0" ]]; then
+    ok "$name: clean & pushed"
+  else
+    warn "$name: dirty=$dirty unpushed=$ahead ($repo)"
+  fi
+done
+
+echo "=== 6. restic backup ==="
+PW_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
+REPO="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
+if ! command -v restic >/dev/null 2>&1; then
+  warn "restic not installed"
+elif [[ ! -r "$PW_FILE" ]]; then
+  warn "restic password not synced ($PW_FILE)"
+elif [[ "$REPO" == rclone:yandex:* ]] && ! rclone listremotes 2>/dev/null | grep -q '^yandex:$'; then
+  warn "rclone remote 'yandex:' not configured (run: rclone config create yandex yandex)"
+else
+  last=$(RESTIC_REPOSITORY="$REPO" RESTIC_PASSWORD_FILE="$PW_FILE" restic snapshots --latest 1 --compact 2>/dev/null | awk 'NR==3 {print $2, $3}' || true)
+  if [[ -n "$last" ]]; then
+    ok "last restic snapshot: $last"
+  else
+    warn "no restic snapshots found (run: backup-mac init && backup-mac)"
+  fi
+fi
+
+echo ""
+if [[ "$issues" -eq 0 ]]; then
+  echo "All checks passed."
+else
+  echo "Finished with $issues warning(s)."
+  exit 1
+fi

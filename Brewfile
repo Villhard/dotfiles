@@ -15,6 +15,8 @@ brew "gnupg"
 brew "just"
 brew "mise"
 brew "direnv"
+brew "rclone"
+brew "restic"
 brew "unison"
 
 # Shell & terminal CLI

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Encrypted offsite backup of live app/agent state via restic + rclone (Yandex.Disk).
+# Usage:
+#   backup-mac [run]        Run backup + retention prune (default)
+#   backup-mac init         Initialize the remote restic repository
+#   backup-mac snapshots    List remote snapshots
+#   backup-mac check        Verify 5% of remote backup data
+set -euo pipefail
+
+export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
+export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
+
+STAGING_DIR="$HOME/.cache/restic-staging"
+CMD="${1:-run}"
+
+require_setup() {
+  if ! command -v restic >/dev/null 2>&1; then
+    echo "Error: restic is not installed (brew install restic)" >&2
+    exit 1
+  fi
+  if [[ "$RESTIC_REPOSITORY" == rclone:* ]] && ! command -v rclone >/dev/null 2>&1; then
+    echo "Error: rclone is not installed (brew install rclone)" >&2
+    exit 1
+  fi
+  if [[ ! -r "$RESTIC_PASSWORD_FILE" ]]; then
+    echo "Error: restic password file not found: $RESTIC_PASSWORD_FILE" >&2
+    echo "Add RESTIC_PASSWORD to Bitwarden ('dotfiles-api-keys') and run 'secrets-sync'." >&2
+    exit 1
+  fi
+}
+
+cleanup() {
+  rm -rf "$STAGING_DIR"
+}
+trap cleanup EXIT
+
+stage_sqlite() {
+  local src="$1"
+  local dst_name="$2"
+  if [[ -f "$src" ]] && command -v sqlite3 >/dev/null 2>&1; then
+    mkdir -p "$STAGING_DIR"
+    chmod 700 "$STAGING_DIR"
+    rm -f "$STAGING_DIR/$dst_name"
+    sqlite3 "$src" "VACUUM INTO '$STAGING_DIR/$dst_name';"
+    chmod 600 "$STAGING_DIR/$dst_name"
+  fi
+}
+
+require_setup
+
+case "$CMD" in
+  init)
+    restic init
+    exit 0
+    ;;
+  snapshots)
+    restic snapshots
+    exit 0
+    ;;
+  check)
+    restic check --read-data-subset=5%
+    exit 0
+    ;;
+  run)
+    ;;
+  *)
+    echo "Unknown command: $CMD (expected: run | init | snapshots | check)" >&2
+    exit 1
+    ;;
+esac
+
+# Safely snapshot live SQLite databases before backup
+stage_sqlite "$HOME/.t3/userdata/statev2.sqlite" "t3-statev2.sqlite"
+stage_sqlite "$HOME/Library/Application Support/com.pais.handy/history.db" "handy-history.db"
+
+CANDIDATE_PATHS=(
+  "$STAGING_DIR"
+  "$HOME/.t3/userdata"
+  "$HOME/.codex/sessions"
+  "$HOME/.codex/archived_sessions"
+  "$HOME/.codex/memories"
+  "$HOME/.gemini/antigravity/brain"
+  "$HOME/.gemini/antigravity/conversations"
+  "$HOME/.ssh"
+  "$HOME/.gnupg"
+  "$HOME/.config/proxy.env"
+  "$HOME/.config/linearmouse/linearmouse.json"
+  "$HOME/.config/lazysql"
+  "$HOME/.config/slumber"
+  "$HOME/.config/vi-mongo"
+  "$HOME/Library/Application Support/com.pais.handy/settings_store.json"
+  "$HOME/Library/Application Support/obs-studio/basic"
+  "$HOME/Library/Application Support/Anki2"
+)
+
+BACKUP_PATHS=()
+for p in "${CANDIDATE_PATHS[@]}"; do
+  if [[ -e "$p" ]]; then
+    BACKUP_PATHS+=("$p")
+  fi
+done
+
+if [[ "${#BACKUP_PATHS[@]}" -eq 0 ]]; then
+  echo "Nothing to back up."
+  exit 0
+fi
+
+restic backup \
+  --verbose \
+  --exclude '.DS_Store' \
+  --exclude "$HOME/.t3/userdata/statev2.sqlite*" \
+  --exclude "$HOME/.t3/userdata/secrets" \
+  --exclude "$HOME/.t3/userdata/logs" \
+  --exclude "$HOME/.t3/userdata/usage-*" \
+  --exclude "$HOME/.t3/userdata/server-browser" \
+  --exclude "$HOME/.t3/userdata/opencode-servers" \
+  --exclude "$HOME/Library/Application Support/Anki2/*/collection.media" \
+  --exclude "$HOME/Library/Application Support/com.pais.handy/history.db*" \
+  --exclude "$HOME/Library/Application Support/com.pais.handy/models" \
+  --exclude "$HOME/Library/Application Support/com.pais.handy/recordings" \
+  "${BACKUP_PATHS[@]}"
+
+restic forget \
+  --keep-daily 7 \
+  --keep-weekly 4 \
+  --keep-monthly 6 \
+  --prune
