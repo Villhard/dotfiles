@@ -1,6 +1,6 @@
 # dotfiles
 
-Публичные macOS dotfiles, управляемые через [chezmoi](https://www.chezmoi.io/).
+Публичные dotfiles для macOS и Linux VPS, управляемые через [chezmoi](https://www.chezmoi.io/).
 
 Часть связки из 3 публичных репозиториев вместе с [Villhard/nvim](https://github.com/Villhard/nvim) и [Villhard/mono-theme](https://github.com/Villhard/mono-theme).
 
@@ -30,6 +30,43 @@ backup-mac snapshots
 
 # 7. Проверить состояние системы
 dotfiles-doctor
+```
+
+## Быстрый старт на Linux VPS (Ubuntu / Debian)
+
+На Linux `chezmoi` автоматически пропускает macOS-специфику (`Brewfile`, `oh-my-zsh`, `p10k`, `Ghostty`, `notes`, `backup-mac`, macOS MCP) и применяет только общую базу (`git` с `gh` credential helper, `ripgrep`, `mise`, `Villhard/nvim`, `mono-theme`, `Villhard/agent-harness`, `t3`/`codex`/`opencode`).
+
+Если провайдер выдал только `root`, сначала создай обычного пользователя с `sudo`:
+
+```bash
+adduser dev && usermod -aG sudo dev
+mkdir -p /home/dev/.ssh && cp /root/.ssh/authorized_keys /home/dev/.ssh/
+chown -R dev:dev /home/dev/.ssh && chmod 700 /home/dev/.ssh && chmod 600 /home/dev/.ssh/authorized_keys
+```
+
+Дальше под этим пользователем (`ssh dev@vps`):
+
+```bash
+# 1. Один скрипт ставит apt-базу, mise + dev CLI + neovim 0.12 + starship, skillshare,
+#    делает gh auth login, применяет dotfiles и ставит Tailscale, T3 Code и CLI агентов
+curl -fsSL https://raw.githubusercontent.com/Villhard/dotfiles/master/vps-setup.sh | bash
+
+# 2. Подключить Tailscale и поднять фоновый T3 Code (T3 Connect / Tailscale)
+sudo tailscale up --ssh
+t3 up
+
+# 3. Авторизовать нужных агентов
+agy login --no-browser
+codex login --device-auth
+opencode auth login
+```
+
+Если на VPS нужны API-ключи провайдеров (OpenRouter / SubQ / Refuseless), передай их с Mac в `~/.t3/service.env` без Bitwarden на сервере:
+
+```bash
+grep -E '^export (OPENROUTER|SUBQAI|REFUSELESS)_API_KEY=' ~/.config/secrets/env \
+  | ssh dev@vps 'umask 077; mkdir -p ~/.t3; cat > ~/.t3/service.env' \
+  && ssh dev@vps 'systemctl --user restart t3code.service'
 ```
 
 ### Ручные зависимости MCP

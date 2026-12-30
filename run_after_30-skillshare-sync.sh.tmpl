@@ -16,7 +16,7 @@ if [[ ! -f "$CONFIG_FILE" && -f "$EXAMPLE_FILE" ]]; then
 fi
 
 if ! command -v skillshare >/dev/null 2>&1; then
-  echo "skillshare not found; install it from Brewfile." >&2
+  echo "skillshare not found; install it from Brewfile or vps-setup.sh." >&2
   exit 1
 fi
 

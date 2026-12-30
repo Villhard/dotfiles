@@ -166,7 +166,7 @@
           }
         }
       }
-    },
+    }{{ if eq .chezmoi.os "darwin" }},
     "colab": {
       "name": "Google Colab (llama.cpp)",
       "package": "@opencode/ai/providers/openai-compatible",
@@ -189,10 +189,11 @@
           }
         }
       }
-    }
+    }{{ end }}
   },
   "mcp": {
     "servers": {
+{{- if eq .chezmoi.os "darwin" }}
       "cua-driver": {
         "type": "local",
         "command": [
@@ -213,6 +214,7 @@
           "{{ .chezmoi.homeDir }}/.local/share/notes-search/mcp-server.sh"
         ]
       }
+{{- end }}
     }
   }
 }

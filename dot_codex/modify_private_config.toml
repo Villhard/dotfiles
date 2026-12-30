@@ -16,8 +16,10 @@
 {{- $data = setValueAtPath (list "desktop" "appearanceLightCodeThemeId") "raycast" $data -}}
 {{- $data = setValueAtPath (list "desktop" "appearanceDarkCodeThemeId") "raycast" $data -}}
 {{- $data = setValueAtPath (list "desktop" "accessibilityHighContrast") "system" $data -}}
+{{- if eq .chezmoi.os "darwin" -}}
 {{- $data = setValueAtPath (list "mcp_servers" "cua-driver" "command") (printf "%s/.local/bin/cua-driver" .chezmoi.homeDir) $data -}}
 {{- $data = setValueAtPath (list "mcp_servers" "cua-driver" "args") (list "mcp") $data -}}
+{{- end -}}
 {{- $after := toToml $data -}}
 {{- if eq $before $after -}}
 {{- .chezmoi.stdin -}}

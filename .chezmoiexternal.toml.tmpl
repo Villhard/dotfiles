@@ -1,5 +1,5 @@
 {{- $proto := "https://github.com/" -}}
-{{- if .personal -}}
+{{- if and .personal (eq .chezmoi.os "darwin") -}}
 {{-   $proto = "git@github.com:" -}}
 {{- end -}}
 
@@ -36,11 +36,11 @@
 
 [".config/skillshare"]
   type = "git-repo"
-  url = "git@github.com:Villhard/agent-harness.git"
+  url = "{{ $proto }}Villhard/agent-harness.git"
   refreshPeriod = "0"
 
 ["Documents/notes"]
   type = "git-repo"
-  url = "git@github.com:Villhard/notes.git"
+  url = "{{ $proto }}Villhard/notes.git"
   refreshPeriod = "0"
 {{- end }}

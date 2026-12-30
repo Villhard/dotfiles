@@ -36,9 +36,30 @@ jobs:
       - name: Apply chezmoi configuration in CI mode
         run: |
           chezmoi init --source="$GITHUB_WORKSPACE" --apply --verbose
-          for file in ~/.zshenv ~/.zprofile ~/.zshrc; do
+          for file in dot_zshenv dot_zprofile private_dot_zshrc; do
             zsh -fn "$file"
           done
+          bash -n vps-setup.sh
+      - name: Verify Linux target layout and rendered configs
+        run: |
+          test ! -e ~/.zshrc
+          test ! -e ~/Library
+          test ! -e ~/scripts
+          test ! -e ~/.oh-my-zsh
+          test ! -e ~/Documents/notes
+          test -f ~/.config/nvim/init.lua
+          grep -q 'gh auth git-credential' ~/.gitconfig
+          ! grep -q 'cua-driver' ~/.codex/config.toml ~/.config/opencode/opencode.jsonc
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          text = Path.home().joinpath(".config/opencode/opencode.jsonc").read_text()
+          stripped = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*', lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
+          data = json.loads(stripped)
+          assert "colab" not in data["providers"]
+          assert data["mcp"]["servers"] == {}
+          PY
       - name: Verify chezmoi apply is idempotent
         run: |
           chezmoi apply --source="$GITHUB_WORKSPACE" --verbose
