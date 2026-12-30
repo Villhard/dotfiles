@@ -47,12 +47,16 @@ jobs:
           test ! -e ~/scripts
           test ! -e ~/.oh-my-zsh
           test ! -e ~/Documents/notes
+          test ! -e ~/.config/ghostty
           test -f ~/.config/nvim/init.lua
+          python3 ~/.config/mono-theme/mono.py --check
           grep -q 'gh auth git-credential' ~/.gitconfig
-          ! grep -q 'cua-driver' ~/.codex/config.toml ~/.config/opencode/opencode.jsonc
           python3 - <<'PY'
-          import json, re
+          import json, re, tomllib
           from pathlib import Path
+
+          codex = tomllib.loads(Path.home().joinpath(".codex/config.toml").read_text())
+          assert "cua-driver" not in codex.get("mcp_servers", {})
 
           text = Path.home().joinpath(".config/opencode/opencode.jsonc").read_text()
           stripped = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*', lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
@@ -60,6 +64,11 @@ jobs:
           assert "colab" not in data["providers"]
           assert data["mcp"]["servers"] == {}
           PY
+          opts=(--source="$GITHUB_WORKSPACE" --override-data '{"personal":true}')
+          ignored="$(chezmoi ignored "${opts[@]}")"
+          managed="$(chezmoi managed "${opts[@]}" --include=externals)"
+          grep -Fxq 'Documents/notes' <<<"$ignored"
+          grep -Fxq '.config/skillshare' <<<"$managed"
       - name: Verify chezmoi apply is idempotent
         run: |
           chezmoi apply --source="$GITHUB_WORKSPACE" --verbose
