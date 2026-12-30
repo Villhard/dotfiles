@@ -14,4 +14,12 @@ elif [ "$PWD" -ef "$HOME/.local/share/chezmoi" ] || [ -f .chezmoitemplates/gitle
   echo "Commit blocked: missing .gitleaks.toml in dotfiles." >&2
   exit 1
 fi
-exec gitleaks "$@" --redact --no-banner
+gitleaks "$@" --redact --no-banner
+
+if [ "$PWD" -ef "$HOME/.config/nvim" ]; then
+  # The search suite creates its own Git repository. Keep the commit index out of it.
+  git_vars=$(git rev-parse --local-env-vars)
+  for var in $git_vars; do unset "$var"; done
+  echo "Running Neovim tests..."
+  exec bash tests/run.sh
+fi

@@ -48,6 +48,32 @@ git add example
 blocked "install gitleaks" "$tmp/empty"
 mv .gitleaks.toml "$tmp/config"
 blocked 'missing .gitleaks.toml'
+nvim="$HOME/.config/nvim"
+git init -q "$nvim"
+git init -q "$HOME/.config/mono-theme"
+bash "$tmp/install"
+(
+  cd "$nvim"
+  git config user.name test
+  git config user.email test@example.org
+  mkdir tests
+  cat > tests/run.sh <<'TEST'
+set -eu
+test -z "${GIT_INDEX_FILE:-}${GIT_DIR:-}${GIT_WORK_TREE:-}"
+echo ran >> "$HOME/runs"
+if test -f fail; then echo 'Neovim test failure' >&2; exit 1; fi
+TEST
+  git add tests/run.sh
+  touch fail
+  blocked 'Neovim test failure'
+  rm fail
+  git commit -qm clean
+  test "$(wc -l < "$HOME/runs" | tr -d ' ')" = 2
+  echo "PASS: nvim tests run on each commit"
+)
+git -C "$HOME/.config/mono-theme" -c user.name=test -c user.email=test@example.org commit --allow-empty -qm clean
+echo "PASS: mono-theme does not require Neovim tests"
+
 echo '# foreign hook' > "$hook"
 if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
 grep -q 'Refusing to overwrite' "$tmp/error"
