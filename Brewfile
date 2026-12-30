@@ -3,6 +3,7 @@
 
 # Taps
 tap "anomalyco/tap"
+tap "daipeihust/tap"
 tap "kopecmaciej/vi-mongo"
 tap "umputun/apps"
 tap "xo/xo"
@@ -41,6 +42,7 @@ brew "git-lfs"
 brew "glab"
 brew "lazygit"
 brew "neovim"
+brew "daipeihust/tap/im-select"
 brew "tree-sitter-cli"
 
 # Languages, build & databases
