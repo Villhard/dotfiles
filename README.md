@@ -56,11 +56,11 @@ dotfiles-doctor
 
 - Значения секретов и ключей никогда не хранятся в этом репозитории.
 - В `chezmoi` включено `add.secrets = "error"`.
-- Локальный `pre-commit` хук и GitHub Actions CI прогоняют `gitleaks` с кастомными правилами (`.gitleaks.toml`).
+- Локальный `pre-commit` хук и GitHub Actions CI прогоняют `gitleaks` с кастомными правилами (`.gitleaks.toml`). В публичных репо (`dotfiles`, `nvim`, `mono-theme`) также включены нативные Secret scanning и Push protection GitHub.
 - В `~/.config/nvim` после успешного `gitleaks` хук запускает `bash tests/run.sh`. Ошибка тестов блокирует коммит. Тесты проверяют рабочий каталог, включая незастейдженные изменения.
 
-## Проверки перед push
+## Проверки перед push и CI
 
-В `~/.local/share/chezmoi` хук `pre-push` запускает `bash tests/run.sh` один раз за push. При ошибке Git отменяет отправку. Если push только удаляет ветки или теги, хук пропускает тесты.
+В `~/.local/share/chezmoi` хук `pre-push` запускает `bash tests/run.sh` один раз за push на реальном Mac. При ошибке Git отменяет отправку. Если push только удаляет ветки или теги, хук пропускает тесты. Локально проверяется текущий рабочий каталог, включая незакоммиченные правки; для ручного запуска из корня репозитория выполни `bash tests/run.sh`.
 
-Локально проверяется текущий рабочий каталог, включая незакоммиченные правки. В GitHub Actions тот же скрипт проверяет checkout CI. Для ручного запуска из корня репозитория выполни `bash tests/run.sh`.
+В GitHub Actions (`.github/workflows/ci.yml`) на каждый `push`, `pull_request` и `workflow_dispatch` запускается одна джоба `ci` на `ubuntu-latest` (с `concurrency`): сканирует всю историю git через `gitleaks` с `.gitleaks.toml`, прогоняет чистый `chezmoi init --apply` в CI-режиме, проверяет синтаксис `zsh`, идемпотентность повторного `chezmoi apply` и `bash tests/run.sh`. Версии `chezmoi` и `gitleaks` закреплены явно в workflow.
