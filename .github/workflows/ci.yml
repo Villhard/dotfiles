@@ -3,35 +3,43 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  secrets:
+  ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI: "true"
+      CHEZMOI_VERSION: "2.75.0" # pin explicitly; 2.75.1 breaks nested .oh-my-zsh externals
+      GITLEAKS_VERSION: "8.30.1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  apply-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install chezmoi, restic, gitleaks and uv
-        run: brew install chezmoi restic gitleaks uv
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh restic sqlite3
+          sudo sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /usr/local/bin -t "v${CHEZMOI_VERSION}"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+      - name: Scan git history for secrets
+        run: gitleaks git --config .gitleaks.toml --redact --no-banner
       - name: Apply chezmoi configuration in CI mode
-        env:
-          CI: "true"
         run: |
           chezmoi init --source="$GITHUB_WORKSPACE" --apply --verbose
           for file in ~/.zshenv ~/.zprofile ~/.zshrc; do
             zsh -fn "$file"
           done
       - name: Verify chezmoi apply is idempotent
-        env:
-          CI: "true"
         run: |
           chezmoi apply --source="$GITHUB_WORKSPACE" --verbose
           status="$(chezmoi status --source="$GITHUB_WORKSPACE" --exclude=externals,scripts)"
