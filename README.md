@@ -32,43 +32,6 @@ backup-mac snapshots
 dotfiles-doctor
 ```
 
-## Быстрый старт на Linux VPS (Ubuntu / Debian)
-
-На Linux `chezmoi` автоматически пропускает macOS-специфику (`Brewfile`, `oh-my-zsh`, `p10k`, `Ghostty`, `notes`, `backup-mac`, macOS MCP) и применяет только общую базу (`git` с `gh` credential helper, `ripgrep`, `mise`, `Villhard/nvim`, `mono-theme`, `Villhard/agent-harness`, `t3`/`codex`/`opencode`).
-
-Если провайдер выдал только `root`, сначала создай обычного пользователя с `sudo`:
-
-```bash
-adduser dev && usermod -aG sudo dev
-mkdir -p /home/dev/.ssh && cp /root/.ssh/authorized_keys /home/dev/.ssh/
-chown -R dev:dev /home/dev/.ssh && chmod 700 /home/dev/.ssh && chmod 600 /home/dev/.ssh/authorized_keys
-```
-
-Дальше под этим пользователем (`ssh dev@vps`):
-
-```bash
-# 1. Один скрипт ставит apt-базу, mise + dev CLI + neovim 0.12 + starship, skillshare,
-#    делает gh auth login, применяет dotfiles и ставит Tailscale, T3 Code и CLI агентов
-curl -fsSL https://raw.githubusercontent.com/Villhard/dotfiles/master/vps-setup.sh | bash
-
-# 2. Подключить Tailscale и поднять фоновый T3 Code (T3 Connect / Tailscale)
-sudo tailscale up --ssh
-t3 up
-
-# 3. Авторизовать нужных агентов
-agy login --no-browser
-codex login --device-auth
-opencode auth login
-```
-
-Если на VPS нужны API-ключи провайдеров (OpenRouter / SubQ / Refuseless), передай их с Mac в `~/.t3/service.env` без Bitwarden на сервере:
-
-```bash
-grep -E '^export (OPENROUTER|SUBQAI|REFUSELESS)_API_KEY=' ~/.config/secrets/env \
-  | ssh dev@vps 'umask 077; mkdir -p ~/.t3; cat > ~/.t3/service.env' \
-  && ssh dev@vps 'systemctl --user restart t3code.service'
-```
-
 ### Ручные зависимости MCP
 
 `Brewfile` не ставит MCP-серверы, на которые ссылаются агентские конфиги. После bootstrap поставь их вручную:
@@ -77,11 +40,55 @@ grep -E '^export (OPENROUTER|SUBQAI|REFUSELESS)_API_KEY=' ~/.config/secrets/env 
 - **Dictator** — приложение `/Applications/Dictator.app` (MCP-helper `Contents/Helpers/dictator mcp`).
 - **notes-search** — `~/.local/share/notes-search` (`mcp-server.sh`, `cli.py`, `venv`, модели и индекс) и CLI `~/.local/bin/search_notes`; ставится отдельно по инструкции в приватных заметках.
 
+## Быстрый старт на Linux VPS (Ubuntu / Debian)
+
+На Linux `chezmoi` автоматически пропускает macOS-специфику (`Brewfile`, `oh-my-zsh`, `p10k`, `Ghostty`, `notes`, `backup-mac`, macOS MCP) и применяет только общую базу (`git` с `gh` credential helper, `ripgrep`, `mise`, `Villhard/nvim`, `mono-theme`, `Villhard/agent-harness`, `t3`/`codex`/`opencode`).
+
+Если провайдер выдал только `root`, сначала создай обычного пользователя с `sudo`:
+
+```bash
+apt-get update && apt-get install -y sudo curl ca-certificates
+adduser dev && usermod -aG sudo dev
+mkdir -p /home/dev/.ssh && cp /root/.ssh/authorized_keys /home/dev/.ssh/
+chown -R dev:dev /home/dev/.ssh && chmod 700 /home/dev/.ssh && chmod 600 /home/dev/.ssh/authorized_keys
+```
+
+Дальше под этим пользователем (`ssh dev@vps`):
+
+```bash
+# 1. Один скрипт ставит apt-базу, mise + dev CLI + neovim 0.12 + starship + lazygit,
+#    skillshare, делает gh auth login (--scopes workflow), применяет dotfiles
+#    и ставит Tailscale, T3 Code и CLI агентов
+curl -fsSL https://raw.githubusercontent.com/Villhard/dotfiles/master/vps-setup.sh | bash
+
+# 2. Перезапустить login shell, чтобы подхватились новые PATH и starship
+exec bash -l
+
+# 3. Подключить Tailscale и поднять фоновый T3 Code (T3 Connect / Tailscale)
+sudo tailscale up --ssh
+t3 up
+# опционально защитить сервер T3 от OOM (сама команда запросит sudo):
+t3 service protect
+
+# 4. Авторизовать нужных агентов
+agy login --no-browser
+codex login --device-auth
+opencode auth login
+```
+
+Если `gh` уже был авторизован без права на workflows, довыдай scope: `gh auth refresh -h github.com -s workflow`.
+
+Если на VPS нужны API-ключи провайдеров (OpenRouter / SubQ / Refuseless), атомарно передай их с Mac в `~/.t3/service.env` без Bitwarden на сервере (сохраняет `T3CODE_LAN` и прочие настройки, выставляет `0600` и перезапускает сервис T3):
+
+```bash
+python3 ~/.local/share/chezmoi/scripts/push-vps-keys.py dev@vps
+```
+
 ## Что внутри
 
 - **Shell:** `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.p10k.zsh`
 - **Git и CLI:** `~/.gitconfig`, `~/.config/git/ignore`, `ghostty`, `bat`, `eza`, `ripgrep`, `mise`, `gh/config.yml`, `cua-driver`
-- **Агентские конфиги:** `opencode.jsonc`, `T3 Code` (`keybindings.json` + частичный `modify_` для `settings.json`), частичные `modify_` для `Codex` (`config.toml`) и `Antigravity/Gemini` (`mcp_config.json`), хук `skillshare sync` (при `personal = true`)
+- **Агентские конфиги:** `opencode.jsonc`, `T3 Code` (`keybindings.json` + частичный `modify_` для `settings.json`), частичные `modify_` для `Codex` (`config.toml`) и `Antigravity/Gemini` (`mcp_config.json`), хук `skillshare sync` + `skillshare sync extras` (при `personal = true`)
 - **macOS и пакеты:** курированный `Brewfile` и `macos-defaults` (хуки `run_onchange_`)
 - **Скрипты (`~/.local/bin/`):**
   - `secrets-sync` — выгружает hidden-поля из Bitwarden в `~/.config/secrets/` (`env` и отдельные файлы, `0600`; `RESTIC_PASSWORD` — только в `restic_password`, без экспорта в `env`)
