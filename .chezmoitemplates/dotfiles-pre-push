@@ -1,0 +1,13 @@
+#!/bin/sh
+# managed-by: dotfiles-pre-push-hook
+set -eu
+
+# Read all ref updates before running the suite once.
+run_tests=false
+while read -r local_ref _; do
+  if [ "$local_ref" != "(delete)" ]; then run_tests=true; fi
+done
+if [ "$run_tests" = true ]; then
+  echo "Running dotfiles tests..."
+  exec bash tests/run.sh
+fi

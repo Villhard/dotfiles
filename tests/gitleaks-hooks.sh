@@ -79,3 +79,42 @@ if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
 grep -q 'Refusing to overwrite' "$tmp/error"
 grep -qx '# foreign hook' "$hook"
 echo "PASS: preserved foreign hook"
+
+push_hook=.git/hooks/pre-push
+cmp "$root/.chezmoitemplates/dotfiles-pre-push" "$push_hook"
+test -x "$push_hook"
+test ! -e "$nvim/.git/hooks/pre-push"
+test ! -e "$HOME/.config/mono-theme/.git/hooks/pre-push"
+echo "PASS: pre-push installed only in dotfiles"
+
+git init -q --bare "$tmp/remote.git"
+git remote add origin "$tmp/remote.git"
+mkdir tests
+cat > tests/run.sh <<'TEST'
+set -eu
+echo ran >> "$HOME/push-runs"
+if test -f fail; then echo 'Dotfiles test failure' >&2; exit 1; fi
+TEST
+touch fail
+if git push -q origin HEAD:refs/heads/check > "$tmp/log" 2>&1; then exit 1; fi
+grep -q 'Dotfiles test failure' "$tmp/log"
+test -z "$(git ls-remote origin)"
+echo "PASS: failed tests block push"
+
+rm fail
+git push -q origin HEAD:refs/heads/check HEAD:refs/heads/second
+test "$(git ls-remote origin refs/heads/check | cut -f1)" = "$(git rev-parse HEAD)"
+test "$(wc -l < "$HOME/push-runs" | tr -d ' ')" = 2
+echo "PASS: one run for multiple refs"
+
+touch fail
+git push -q origin --delete second
+test "$(wc -l < "$HOME/push-runs" | tr -d ' ')" = 2
+echo "PASS: deletion-only push skips tests"
+
+cp "$root/.chezmoitemplates/gitleaks-pre-commit" "$hook"
+echo '# foreign push hook' > "$push_hook"
+if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
+grep -q 'Refusing to overwrite' "$tmp/error"
+grep -qx '# foreign push hook' "$push_hook"
+echo "PASS: preserved foreign pre-push hook"
