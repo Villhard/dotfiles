@@ -51,7 +51,8 @@ if [[ -e "$config" || -L "$config" ]]; then
   [[ -f "$config" && -e "$source_dir/.git" ]] || fail 'Проверь существующий конфиг и репозиторий chezmoi.'
   profile=$(read_profile)
   case "$profile" in
-    'false false') https=false; echo 'Сохранён публичный профиль.' ;;
+    # Switching off personal can leave githubHTTPS set from a previous login.
+    'false false'|'false true') https=false; echo 'Сохранён публичный профиль.' ;;
     'true true') https=true; echo 'Сохранён личный профиль с HTTPS.' ;;
     'true false')
       https=false

@@ -301,6 +301,25 @@ esac""",
         self.assertEqual(self.cmd("git", "config", "--get-urlmatch", "credential.helper", "https://github.com"),
                          ["!gh auth git-credential"])
 
+    def test_setup_mac_reuses_public_profile_after_browser_login(self):
+        self.prepare_browser_setup()
+        self.run_mac_setup("1\n")
+        config = self.home / ".config/chezmoi/chezmoi.toml"
+        public = config.read_text().replace("personal = true", "personal = false")
+        self.assertIn("githubHTTPS = true", public)
+        config.write_text(public)
+        (self.home / "bin/gh").write_text("#!/bin/sh\nexit 92\n")
+        private_files = (self.vault / "home.md", self.home / ".config/skillshare/home.md")
+        for path in private_files:
+            path.write_text("local edits")
+
+        self.cmd("chezmoi", "apply", "--no-tty")
+        self.run_mac_setup("")
+        self.assertEqual(config.read_text(), public)
+        self.assertNotIn("gh auth git-credential", (self.home / ".gitconfig").read_text())
+        for path in private_files:
+            self.assertEqual(path.read_text(), "local edits")
+
     def test_setup_mac_asks_before_replacing_existing_git_and_gh_files(self):
         self.prepare_browser_setup()
         configs = {
