@@ -53,11 +53,9 @@ cp "$REPO_ROOT/.chezmoitemplates/dotfiles-pre-push" "$TEST_HOME/.local/share/che
 cat > "$TEST_HOME/.config/mono-theme/mono.py" <<'PY'
 import os
 import sys
-if os.getenv("FAKE_PERSONAL") == "false" and "--skip-vault" not in sys.argv:
-    sys.exit("public profile should not inspect a private vault")
-if "--check" in sys.argv:
-    sys.exit(0)
-sys.exit(1)
+if "--skip-vault" not in sys.argv or "--check" not in sys.argv:
+    sys.exit("doctor must check the Mac theme without inspecting the vault")
+sys.exit(1 if os.getenv("FAKE_MONO_DRIFT") else 0)
 PY
 sync="$TEST_HOME/.config/skillshare/skills/writing-for-agents/scripts/sync-harness.sh"
 cat > "$sync" <<'SH'
@@ -179,7 +177,7 @@ fail() {
 }
 
 # 1. chezmoi status error (exit 1) with empty stdout
-echo "[1/8] chezmoi status failure with empty stdout..."
+echo "[1/9] chezmoi status failure with empty stdout..."
 out="$TMP_DIR/t1.out"
 if run_doctor "$out" FAKE_CHEZMOI_RC=1; then
   cat "$out" >&2
@@ -189,7 +187,7 @@ grep -q 'chezmoi status failed' "$out" || { cat "$out" >&2; fail "scenario 1: mi
 passed=$((passed + 1))
 
 # 2. Missing / non-executable pre-commit hook in one of the 3 public repos
-echo "[2/8] missing and non-executable pre-commit hook in public repo..."
+echo "[2/9] missing and non-executable pre-commit hook in public repo..."
 nvim_hook="$TEST_HOME/.config/nvim/$(git -C "$TEST_HOME/.config/nvim" rev-parse --git-path hooks/pre-commit)"
 chmod 644 "$nvim_hook"
 out="$TMP_DIR/t2a.out"
@@ -217,7 +215,7 @@ git -C "$TEST_HOME/.config/nvim" config --unset core.hooksPath
 passed=$((passed + 1))
 
 # 3. Completely healthy environment
-echo "[3/8] healthy environment..."
+echo "[3/9] healthy environment..."
 out="$TMP_DIR/t3.out"
 if ! run_doctor "$out"; then
   cat "$out" >&2
@@ -226,29 +224,48 @@ fi
 grep -q 'All checks passed.' "$out" || { cat "$out" >&2; fail "scenario 3: missing 'All checks passed.'"; }
 if run_doctor "$TMP_DIR/drift" FAKE_MAC_DRIFT=defaults; then fail "missed macOS drift"; fi
 grep -q "unexpected setting in defaults" "$TMP_DIR/drift" || fail "missing macOS detail"
+if run_doctor "$TMP_DIR/theme" FAKE_MONO_DRIFT=1; then fail "missed Mac theme drift"; fi
+grep -q 'mono-theme drift detected' "$TMP_DIR/theme" || fail "missing theme warning"
 test ! -e "$TEST_HOME/.local/state/dotfiles-doctor" || fail "regular check saved decisions"
 passed=$((passed + 1))
 
-echo "[4/8] inherited Git state points at a different checkout..."
+echo "[4/9] inherited Git state points at a different checkout..."
 git init -q "$TMP_DIR/outside"
 run_doctor "$out" GIT_DIR="$TMP_DIR/outside/.git" GIT_WORK_TREE="$TMP_DIR/outside" \
   GIT_INDEX_FILE="$TMP_DIR/outside/.git/index" || fail "external Git environment redirected repository checks"
 grep -q 'chezmoi: pre-push hook installed' "$out" || fail "did not verify the dotfiles hook"
 passed=$((passed + 1))
 
-echo "[5/8] unsynced agent rules..."
+echo "[5/9] unsynced agent rules..."
 if run_doctor "$out" FAKE_SYNCED=false; then fail "missed Skillshare drift"; fi
 grep -q 'Skillshare global sync incomplete' "$out" || fail "missing sync warning"
 passed=$((passed + 1))
 
-echo "[6/8] missing dotfiles pre-push hook..."
+echo "[6/9] missing dotfiles pre-push hook..."
 rm "$TEST_HOME/.local/share/chezmoi/.git/hooks/pre-push"
 if run_doctor "$out"; then fail "missed missing pre-push hook"; fi
 grep -q 'pre-push hook missing' "$out" || fail "missing pre-push warning"
 install_test_hooks
 passed=$((passed + 1))
 
-echo "[7/8] public profile without private repos or secrets..."
+echo "[7/9] only dotfiles checks for uncommitted changes..."
+printf 'draft\n' >> "$TEST_HOME/Documents/notes/README.md"
+printf 'draft\n' > "$TEST_HOME/.config/skillshare/draft.md"
+for repo in "$TEST_HOME/.config/nvim" "$TEST_HOME/.config/mono-theme"; do
+  printf 'draft\n' >> "$repo/README.md"
+  git -C "$repo" add README.md
+done
+run_doctor "$out" || { cat "$out" >&2; fail "unrelated drafts broke the Mac check"; }
+printf 'edit\n' >> "$TEST_HOME/.local/share/chezmoi/README.md"
+if run_doctor "$out"; then fail "missed local dotfiles edits"; fi
+grep -q 'chezmoi: dirty=1' "$out" || fail "missing dotfiles warning"
+git -C "$TEST_HOME/.local/share/chezmoi" restore --worktree README.md
+git -C "$TEST_HOME/Documents/notes" commit -qam 'local note'
+if run_doctor "$out"; then fail "missed unpushed commit"; fi
+grep -q 'notes: unpushed=1' "$out" || fail "missing unpushed commit warning"
+passed=$((passed + 1))
+
+echo "[8/9] public profile without private repos or secrets..."
 mv "$TEST_HOME/.config/secrets" "$TMP_DIR/secrets"
 mv "$TEST_HOME/.config/skillshare" "$TMP_DIR/skillshare"
 mv "$TEST_HOME/Documents/notes" "$TMP_DIR/notes"
@@ -258,7 +275,7 @@ run_doctor "$out" FAKE_PERSONAL=false FAKE_SYNCED=false || {
 }
 passed=$((passed + 1))
 
-echo "[8/8] custom chezmoi source..."
+echo "[9/9] custom chezmoi source..."
 mv "$TEST_HOME/.local/share/chezmoi" "$TEST_HOME/alternate source"
 run_doctor "$out" FAKE_PERSONAL=false FAKE_SOURCE="$TEST_HOME/alternate source" || {
   cat "$out" >&2
@@ -266,5 +283,5 @@ run_doctor "$out" FAKE_PERSONAL=false FAKE_SOURCE="$TEST_HOME/alternate source" 
 }
 passed=$((passed + 1))
 
-test "$passed" -eq 8
-echo "PASS: all $passed/8 dotfiles-doctor tests succeeded."
+test "$passed" -eq 9
+echo "PASS: all $passed/9 dotfiles-doctor tests succeeded."

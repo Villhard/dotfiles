@@ -172,8 +172,7 @@ fi
 
 echo "=== 4. mono-theme ==="
 MONO_SCRIPT="$HOME/.config/mono-theme/mono.py"
-mono_args=(--check)
-if [[ "$personal" == false ]]; then mono_args+=(--skip-vault); fi
+mono_args=(--skip-vault --check)
 if [[ ! -f "$MONO_SCRIPT" ]]; then
   warn "mono-theme script missing ($MONO_SCRIPT)"
 elif ! prefix=$(brew --prefix 2>/dev/null) || [[ ! -x "$prefix/bin/python3" ]]; then
@@ -182,13 +181,13 @@ else
   rc=0
   "$prefix/bin/python3" "$MONO_SCRIPT" "${mono_args[@]}" >/dev/null 2>&1 || rc=$?
   if [[ "$rc" -eq 0 ]]; then
-    ok "all theme targets match palette.toml"
+    ok "Mac theme targets match palette.toml"
   else
     warn "mono-theme drift detected or check failed (exit $rc; inspect: $prefix/bin/python3 ~/.config/mono-theme/mono.py ${mono_args[*]})"
   fi
 fi
 
-echo "=== 5. Git repositories & pre-commit hooks ==="
+echo "=== 5. Git repositories & hooks ==="
 REPOS=(
   "$DOTFILES_SOURCE"
   "$HOME/.config/nvim"
@@ -210,45 +209,25 @@ for repo in "${REPOS[@]}"; do
     continue
   fi
 
-  git_status_out="$TMP_DIR/git-status.out"
-  git_status_err="$TMP_DIR/git-status.err"
-  rc=0
-  git -C "$repo" status --porcelain >"$git_status_out" 2>"$git_status_err" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    warn "$name: git status failed (exit $rc) ($repo)"
-    continue
-  fi
-
-  if [[ ! -s "$git_status_out" ]]; then
-    dirty=0
-  else
-    dirty="$(wc -l <"$git_status_out" | tr -d ' ')"
-  fi
-
-  upstream_rc=0
-  git -C "$repo" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 || upstream_rc=$?
-  if [[ "$upstream_rc" -ne 0 ]]; then
-    if [[ "$dirty" -eq 0 ]]; then
-      warn "$name: clean, no upstream ($repo)"
-    else
-      warn "$name: dirty=$dirty, no upstream ($repo)"
+  if [[ "$repo" == "$DOTFILES_SOURCE" ]]; then
+    git_status_out="$TMP_DIR/git-status.out"
+    if ! git -C "$repo" status --porcelain >"$git_status_out" 2>/dev/null; then
+      warn "$name: git status failed ($repo)"
+      continue
+    elif [[ -s "$git_status_out" ]]; then
+      dirty="$(wc -l <"$git_status_out" | tr -d ' ')"
+      warn "$name: dirty=$dirty ($repo)"
     fi
-    continue
   fi
 
-  ahead_out="$TMP_DIR/git-ahead.out"
-  ahead_rc=0
-  git -C "$repo" rev-list --count '@{u}..HEAD' >"$ahead_out" 2>/dev/null || ahead_rc=$?
-  if [[ "$ahead_rc" -ne 0 ]]; then
-    warn "$name: failed to check unpushed commits (exit $ahead_rc) ($repo)"
-    continue
-  fi
-
-  ahead="$(tr -d '[:space:]' <"$ahead_out")"
-  if [[ "$dirty" -eq 0 && "$ahead" == "0" ]]; then
-    ok "$name: clean & pushed"
+  if ! git -C "$repo" rev-parse --verify '@{u}' >/dev/null 2>&1; then
+    warn "$name: no upstream ($repo)"
+  elif ! ahead=$(git -C "$repo" rev-list --count '@{u}..HEAD' 2>/dev/null); then
+    warn "$name: failed to check unpushed commits ($repo)"
+  elif [[ "$ahead" != 0 ]]; then
+    warn "$name: unpushed=$ahead ($repo)"
   else
-    warn "$name: dirty=$dirty unpushed=$ahead ($repo)"
+    ok "$name: no unpushed commits"
   fi
 done
 
