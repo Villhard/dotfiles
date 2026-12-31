@@ -41,6 +41,7 @@ chmod 600 \
 # Brewfile, hook template, mono-theme script, LaunchAgent plist
 printf 'brew "git"\n' > "$TEST_HOME/.local/share/chezmoi/Brewfile"
 cp "$REPO_ROOT/scripts/dotfiles-coverage.py" "$TEST_HOME/.local/share/chezmoi/scripts/"
+cp "$REPO_ROOT/scripts/backup-postgres.py" "$TEST_HOME/.local/share/chezmoi/scripts/"
 cat > "$TEST_HOME/.local/share/chezmoi/scripts/macos-settings.sh" <<'SH'
 set -eu
 test "$1" = --check
@@ -214,6 +215,12 @@ case "$mode" in
     printf '[{"group_key":{"tags":["mac-backup"]},"snapshots":[{"time":"%s","short_id":"bbbb2222"}]}]\n' "$ts"
     exit 0
     ;;
+  postgres)
+    [[ " $* " == *" --tag mac-backup "* && " $* " == *" --tag mac-postgres "* ]] || exit 2
+    ts="$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')"
+    printf '[{"time":"%s","tags":["mac-backup"]},{"time":"%s","tags":["mac-postgres"]}]\n' "$ts" "${FAKE_PG_TIME:-$ts}"
+    exit 0
+    ;;
   empty)
     printf '[]\n'
     exit 0
@@ -360,6 +367,18 @@ for group in defaults caches; do
 done
 if grep -q 'config:\.config/' "$out"; then fail "regular check printed individual IDs"; fi
 test ! -e "$TEST_HOME/.local/state/dotfiles-doctor" || fail "regular check saved decisions"
+if grep -q 'mac-postgres' "$out"; then fail "checked PostgreSQL without a plan"; fi
+plan="$TEST_HOME/.local/state/backup-mac/postgres.json"
+mkdir -p "$(dirname "$plan")"
+printf '{"project":"example","service":"database","volume":"example_pg","files":["compose.yaml"]}\n' >"$plan"
+chmod 600 "$plan"
+if run_doctor "$out"; then fail "fresh Mac snapshot masked missing PostgreSQL backup"; fi
+grep -q "no restic snapshots found for tag 'mac-postgres'" "$out" || fail "missing PostgreSQL warning"
+if run_doctor "$out" FAKE_RESTIC_MODE=postgres FAKE_PG_TIME=2001-01-01T00:00:00Z; then fail "missed stale database"; fi
+grep -q "mac-postgres snapshot is stale" "$out" || fail "missing PostgreSQL stale warning"
+run_doctor "$out" FAKE_RESTIC_MODE=postgres || { cat "$out" >&2; fail "fresh backup pair rejected"; }
+grep -q 'last mac-postgres snapshot' "$out" || fail "did not report PostgreSQL freshness"
+rm "$plan"
 passed=$((passed + 1))
 
 echo "[9/14] unsynced agent rules..."

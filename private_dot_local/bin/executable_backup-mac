@@ -5,6 +5,7 @@
 #   backup-mac init         Initialize the remote restic repository
 #   backup-mac snapshots    List remote snapshots
 #   backup-mac paths        List declared paths without accessing restic
+#   backup-mac postgres     Back up just the opted-in Compose database and configuration
 #   backup-mac check        Verify 5% of remote backup data
 set -euo pipefail
 
@@ -12,6 +13,21 @@ export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
 
 CMD="${1:-run}"
+PG_PLAN="$HOME/.local/state/backup-mac/postgres.json"
+
+postgres_plan() {
+  local source
+  source=$(chezmoi source-path) || return 1
+  python3 -I "$source/scripts/backup-postgres.py" "$PG_PLAN" "$@"
+}
+
+backup_postgres() (
+  # Never back up the project tree or include a partial dump in the ordinary Mac snapshot.
+  mkdir "$STAGING_DIR/postgres" || return 1
+  postgres_plan --stage "$STAGING_DIR/postgres" || return 1
+  cd "$STAGING_DIR/postgres" || return 1
+  restic backup --tag mac-postgres --group-by host,tags .
+)
 
 require_setup() {
   if ! command -v restic >/dev/null 2>&1; then
@@ -85,6 +101,7 @@ CANDIDATE_PATHS=(
 
 # Let dotfiles-doctor inspect the declared paths without unlocking the repository.
 if [[ "$CMD" == paths ]]; then
+  if [[ -e "$PG_PLAN" || -L "$PG_PLAN" ]]; then postgres_plan --paths; fi
   printf '%s\n' "${CANDIDATE_PATHS[@]}" "$T3_DB" "$HANDY_DB"
   exit 0
 fi
@@ -104,14 +121,18 @@ case "$CMD" in
     restic check --read-data-subset=5%
     exit 0
     ;;
-  run)
+  run|postgres)
     umask 077
     mkdir -p "$HOME/.cache"
     STAGING_DIR=$(mktemp -d "$HOME/.cache/restic-staging.XXXXXXXX")
     trap 'rm -rf -- "$STAGING_DIR"' EXIT
+    if [[ "$CMD" == postgres ]]; then
+      backup_postgres
+      exit 0
+    fi
     ;;
   *)
-    echo "Unknown command: $CMD (expected: run | init | snapshots | check | paths)" >&2
+    echo "Unknown command: $CMD (expected: run | postgres | init | snapshots | check | paths)" >&2
     exit 1
     ;;
 esac
@@ -153,11 +174,24 @@ restic backup \
   --exclude "$HOME/Library/Application Support/com.pais.handy/recordings" \
   "${BACKUP_PATHS[@]}"
 
+# A stopped OrbStack must not block the Mac backup or expire the last good database dump.
+tags=(--tag mac-backup)
+pg_status=0
+if [[ -e "$PG_PLAN" || -L "$PG_PLAN" ]]; then
+  if backup_postgres; then
+    tags+=(--tag mac-postgres)
+  else
+    pg_status=$?
+    echo "Mac snapshot saved. PostgreSQL backup failed. Check OrbStack and retry 'backup-mac postgres'." >&2
+  fi
+fi
+
 restic forget \
-  --tag mac-backup \
+  "${tags[@]}" \
   --host "$(hostname)" \
   --group-by host,tags \
   --keep-daily 7 \
   --keep-weekly 4 \
   --keep-monthly 6 \
   --prune
+exit "$pg_status"

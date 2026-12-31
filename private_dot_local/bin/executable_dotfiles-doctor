@@ -358,9 +358,14 @@ if [[ "$personal" == true ]]; then
   elif [[ "$rclone_ok" -eq 1 ]]; then
     restic_out="$TMP_DIR/restic.out"
     restic_err="$TMP_DIR/restic.err"
+    pg_plan="$HOME/.local/state/backup-mac/postgres.json"
+    tags=(mac-backup)
+    if [[ -e "$pg_plan" || -L "$pg_plan" ]]; then tags+=(mac-postgres); fi
+    tag_args=()
+    for tag in "${tags[@]}"; do tag_args+=(--tag "$tag"); done
     rc=0
     RESTIC_REPOSITORY="$REPO" RESTIC_PASSWORD_FILE="$PW_FILE" \
-      restic snapshots --json --tag mac-backup --host "$(hostname)" --group-by host,tags --latest 1 \
+      restic snapshots --json "${tag_args[@]}" --host "$(hostname)" --group-by host,tags --latest 1 \
       >"$restic_out" 2>"$restic_err" || rc=$?
     if [[ "$rc" -ne 0 ]]; then
       warn "restic failed (auth/network/repo error, exit $rc)"
@@ -371,63 +376,47 @@ if [[ "$personal" == true ]]; then
       parse_out="$TMP_DIR/restic-parse.out"
       parse_err="$TMP_DIR/restic-parse.err"
       parse_rc=0
-      python3 - "$restic_out" "$MAX_AGE_HOURS" >"$parse_out" 2>"$parse_err" <<'PY' || parse_rc=$?
+      python3 - "$restic_out" "$MAX_AGE_HOURS" "${tags[@]}" >"$parse_out" 2>"$parse_err" <<'PY' || parse_rc=$?
 import json
 import sys
 from datetime import datetime, timezone
 
 json_path = sys.argv[1]
 max_age_hours = float(sys.argv[2])
+expected = sys.argv[3:]
 
 with open(json_path, "r", encoding="utf-8") as fh:
     data = json.load(fh)
 
-if not data:
-    print("EMPTY")
-    sys.exit(0)
-
+if data is None:
+    data = []
 if not isinstance(data, list):
     print("unexpected JSON root type", file=sys.stderr)
     sys.exit(2)
 
-snapshots = []
+latest = {}
 for item in data:
-    if isinstance(item, dict) and "snapshots" in item:
-        group_snaps = item.get("snapshots") or []
-        if isinstance(group_snaps, list):
-            snapshots.extend(group_snaps)
-    elif isinstance(item, dict) and "time" in item:
-        snapshots.append(item)
+    group_tags = (item.get("group_key") or {}).get("tags") or []
+    for snap in item.get("snapshots", [item]) or []:
+        raw = snap.get("time")
+        if not raw:
+            continue
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        for tag in snap.get("tags") or group_tags:
+            if tag not in latest or dt > latest[tag][0]:
+                latest[tag] = (dt, raw)
 
-if not snapshots:
-    print("EMPTY")
-    sys.exit(0)
-
-latest_dt = None
-latest_raw = None
-for snap in snapshots:
-    raw_time = snap.get("time")
-    if not isinstance(raw_time, str):
+now = datetime.now(timezone.utc)
+for tag in expected:
+    if tag not in latest:
+        print(f"{tag}\tEMPTY")
         continue
-    dt = datetime.fromisoformat(raw_time)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    if latest_dt is None or dt > latest_dt:
-        latest_dt = dt
-        latest_raw = raw_time
-
-if latest_dt is None:
-    print("EMPTY")
-    sys.exit(0)
-
-age_hours = (datetime.now(timezone.utc) - latest_dt.astimezone(timezone.utc)).total_seconds() / 3600.0
-rounded = round(age_hours)
-if age_hours > max_age_hours:
-    age_str = f"{rounded:.0f}" if rounded > max_age_hours else f"{age_hours:.1f}"
-    print(f"STALE\t{age_str}\t{latest_raw}")
-else:
-    age_str = f"{age_hours:.1f}" if age_hours < 1 else f"{rounded:.0f}"
-    print(f"OK\t{age_str}\t{latest_raw}")
+    dt, raw = latest[tag]
+    age = (now - dt).total_seconds() / 3600
+    status = "STALE" if age > max_age_hours else "OK"
+    print(f"{tag}\t{status}\t{age:.1f}\t{raw}")
 PY
       if [[ "$parse_rc" -ne 0 ]]; then
         err_msg=""
@@ -436,21 +425,14 @@ PY
         fi
         warn "failed to parse restic snapshots JSON${err_msg:+: $err_msg}"
       else
-        IFS=$'\t' read -r snap_status snap_age snap_time <"$parse_out"
-        case "$snap_status" in
-          EMPTY)
-            warn "no restic snapshots found for tag 'mac-backup'"
-            ;;
-          STALE)
-            warn "restic snapshot is stale (${snap_age}h old > ${MAX_AGE_HOURS}h; last: ${snap_time})"
-            ;;
-          OK)
-            ok "last restic snapshot: ${snap_time} (${snap_age}h old)"
-            ;;
-          *)
-            warn "unexpected restic parser status: $snap_status"
-            ;;
-        esac
+        while IFS=$'\t' read -r tag snap_status snap_age snap_time; do
+          case "$snap_status" in
+            EMPTY) warn "no restic snapshots found for tag '$tag'" ;;
+            STALE) warn "$tag snapshot is stale (${snap_age}h old > ${MAX_AGE_HOURS}h; last: ${snap_time})" ;;
+            OK) ok "last $tag snapshot: ${snap_time} (${snap_age}h old)" ;;
+            *) warn "unexpected restic parser status: $snap_status" ;;
+          esac
+        done <"$parse_out"
       fi
     fi
   fi
