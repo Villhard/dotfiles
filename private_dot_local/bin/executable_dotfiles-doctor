@@ -2,6 +2,15 @@
 # Health check for dotfiles, Homebrew, mono-theme, git repos, secrets, LaunchAgent, and restic backups.
 set -euo pipefail
 
+if ! DOTFILES_SOURCE=$(chezmoi source-path) || [[ "$DOTFILES_SOURCE" != /* ]]; then
+  echo "Cannot determine the chezmoi source directory." >&2
+  exit 1
+fi
+COVERAGE="$DOTFILES_SOURCE/scripts/dotfiles-coverage.py"
+if [[ $# -gt 0 ]]; then
+  exec python3 "$COVERAGE" "$@"
+fi
+
 issues=0
 warn() {
   echo "  [WARN] $*"
@@ -121,28 +130,24 @@ else
 fi
 
 echo "=== 2. chezmoi ==="
-if command -v chezmoi >/dev/null 2>&1; then
-  chezmoi_out="$TMP_DIR/chezmoi.out"
-  chezmoi_err="$TMP_DIR/chezmoi.err"
-  rc=0
-  chezmoi status --exclude=externals,scripts >"$chezmoi_out" 2>"$chezmoi_err" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    warn "chezmoi status failed (exit $rc)"
-    if [[ -s "$chezmoi_err" ]]; then
-      sed 's/^/         /' "$chezmoi_err"
-    fi
-  elif [[ ! -s "$chezmoi_out" ]]; then
-    ok "no drift"
-  else
-    warn "chezmoi drift detected:"
-    sed 's/^/         /' "$chezmoi_out"
+chezmoi_out="$TMP_DIR/chezmoi.out"
+chezmoi_err="$TMP_DIR/chezmoi.err"
+rc=0
+chezmoi status --exclude=externals,scripts >"$chezmoi_out" 2>"$chezmoi_err" || rc=$?
+if [[ "$rc" -ne 0 ]]; then
+  warn "chezmoi status failed (exit $rc)"
+  if [[ -s "$chezmoi_err" ]]; then
+    sed 's/^/         /' "$chezmoi_err"
   fi
+elif [[ ! -s "$chezmoi_out" ]]; then
+  ok "no drift"
 else
-  warn "chezmoi not installed"
+  warn "chezmoi drift detected:"
+  sed 's/^/         /' "$chezmoi_out"
 fi
 
 echo "=== 3. Homebrew Brewfile ==="
-BREWFILE="$HOME/.local/share/chezmoi/Brewfile"
+BREWFILE="$DOTFILES_SOURCE/Brewfile"
 if command -v brew >/dev/null 2>&1 && [[ -f "$BREWFILE" ]]; then
   brew_err="$TMP_DIR/brew.err"
   rc=0
@@ -156,34 +161,39 @@ else
   warn "brew or Brewfile missing"
 fi
 
+if ! python3 "$COVERAGE"; then
+  warn "Cannot compare installed applications and configuration folders with the setup"
+fi
+
 echo "=== 4. mono-theme ==="
 MONO_SCRIPT="$HOME/.config/mono-theme/mono.py"
+mono_args=(--check)
+if [[ "$personal" == false ]]; then mono_args+=(--skip-vault); fi
 if [[ ! -f "$MONO_SCRIPT" ]]; then
   warn "mono-theme script missing ($MONO_SCRIPT)"
 else
   rc=0
-  python3 "$MONO_SCRIPT" --check >/dev/null 2>&1 || rc=$?
+  python3 "$MONO_SCRIPT" "${mono_args[@]}" >/dev/null 2>&1 || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     ok "all theme targets match palette.toml"
   else
-    warn "mono-theme drift detected or check failed (exit $rc; run: python3 ~/.config/mono-theme/mono.py)"
+    warn "mono-theme drift detected or check failed (exit $rc; inspect: python3 ~/.config/mono-theme/mono.py ${mono_args[*]})"
   fi
 fi
 
 echo "=== 5. Git repositories & pre-commit hooks ==="
 REPOS=(
-  "$HOME/.local/share/chezmoi"
+  "$DOTFILES_SOURCE"
   "$HOME/.config/nvim"
   "$HOME/.config/mono-theme"
 )
 if [[ "$personal" == true ]]; then
   REPOS+=("$HOME/.config/skillshare" "$HOME/Documents/notes")
-  if skillshare diff -g --json 2>/dev/null | jq -e '
-      (.targets | length > 0) and (.extras | length > 0)
-      and all(.targets[], .extras[]; .synced == true)' >/dev/null; then
+  sync="$HOME/.config/skillshare/skills/writing-for-agents/scripts/sync-harness.sh"
+  if "$sync" --check >"$TMP_DIR/skillshare.out" 2>&1; then
     ok "global skills and rules synced"
   else
-    warn "Skillshare global sync incomplete or unavailable (skillshare diff -g --json)"
+    warn "Skillshare global sync incomplete or unavailable (run: $sync --check)"
   fi
 fi
 for repo in "${REPOS[@]}"; do
@@ -242,12 +252,15 @@ else
 fi
 
 check_hook() {
-  local repo="$1" kind="$2" template="$3" name hook_path
+  local repo="$1" kind="$2" template="$3" name hook_path common
   name="$(basename "$repo")"
   if [[ ! -e "$repo/.git" ]]; then
     warn "$name: cannot verify $kind hook (not a git repo)"
-  elif ! hook_path="$(git -C "$repo" rev-parse --path-format=absolute --git-path "hooks/$kind" 2>/dev/null)"; then
+  elif ! common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
+       ! hook_path="$(git -C "$repo" rev-parse --path-format=absolute --git-path "hooks/$kind" 2>/dev/null)"; then
     warn "$name: failed to resolve $kind hook path"
+  elif [[ -L "$common/hooks" || "$hook_path" != "$common/hooks/$kind" ]]; then
+    warn "$name: $kind hook outside the repository. Check core.hooksPath and $common/hooks"
   elif [[ ! -f "$hook_path" || -L "$hook_path" ]]; then
     warn "$name: $kind hook missing or linked ($hook_path)"
   elif [[ ! -x "$hook_path" ]]; then
@@ -259,16 +272,16 @@ check_hook() {
   fi
 }
 
-templates="$HOME/.local/share/chezmoi/.chezmoitemplates"
-for repo in "$HOME/.local/share/chezmoi" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
+templates="$DOTFILES_SOURCE/.chezmoitemplates"
+for repo in "$DOTFILES_SOURCE" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
   check_hook "$repo" pre-commit "$templates/gitleaks-pre-commit"
 done
-check_hook "$HOME/.local/share/chezmoi" pre-push "$templates/dotfiles-pre-push"
+check_hook "$DOTFILES_SOURCE" pre-push "$templates/dotfiles-pre-push"
 
-if [[ "$personal" == true || -f "$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist" ]]; then
+PLIST="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
+AGENT_TARGET="gui/$(id -u)/com.willhard.restic-backup"
+if [[ "$personal" == true ]]; then
   echo "=== 6. LaunchAgent (com.willhard.restic-backup) ==="
-  PLIST="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
-  AGENT_TARGET="gui/$(id -u)/com.willhard.restic-backup"
 
   if [[ ! -f "$PLIST" ]]; then
     warn "LaunchAgent plist missing ($PLIST)"
@@ -430,8 +443,10 @@ PY
       fi
     fi
   fi
+elif [[ -e "$PLIST" || -L "$PLIST" ]] || launchctl print "$AGENT_TARGET" >/dev/null 2>&1; then
+  warn "public profile: personal backup schedule still present. Review $PLIST and launchctl print $AGENT_TARGET"
 else
-  ok "public profile: no personal backup configured"
+  ok "public profile: skipped private backup checks"
 fi
 
 echo ""

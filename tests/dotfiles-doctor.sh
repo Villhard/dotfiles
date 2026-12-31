@@ -22,6 +22,9 @@ mkdir -p \
   "$REMOTES_DIR" \
   "$TEST_HOME/.config/secrets" \
   "$TEST_HOME/.config/mono-theme" \
+  "$TEST_HOME/.config/skillshare/skills/writing-for-agents/scripts" \
+  "$TEST_HOME/.local/bin" \
+  "$TEST_HOME/.local/share/chezmoi/scripts" \
   "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates" \
   "$TEST_HOME/Library/LaunchAgents"
 
@@ -37,15 +40,27 @@ chmod 600 \
 
 # Brewfile, hook template, mono-theme script, LaunchAgent plist
 printf 'brew "git"\n' > "$TEST_HOME/.local/share/chezmoi/Brewfile"
+cp "$REPO_ROOT/scripts/dotfiles-coverage.py" "$TEST_HOME/.local/share/chezmoi/scripts/"
+cp "$REPO_ROOT/private_dot_local/bin/executable_backup-mac" "$TEST_HOME/.local/bin/backup-mac"
+chmod 755 "$TEST_HOME/.local/bin/backup-mac"
 cp "$TEMPLATE_SRC" "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates/gitleaks-pre-commit"
 cp "$REPO_ROOT/.chezmoitemplates/dotfiles-pre-push" "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates/"
 cat > "$TEST_HOME/.config/mono-theme/mono.py" <<'PY'
+import os
 import sys
+if os.getenv("FAKE_PERSONAL") == "false" and "--skip-vault" not in sys.argv:
+    sys.exit("public profile should not inspect a private vault")
 if "--check" in sys.argv:
     sys.exit(0)
 sys.exit(1)
 PY
 printf '<plist version="1.0"><dict/></plist>\n' > "$TEST_HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
+sync="$TEST_HOME/.config/skillshare/skills/writing-for-agents/scripts/sync-harness.sh"
+cat > "$sync" <<'SH'
+#!/bin/sh
+[ "$*" = --check ] && [ "${FAKE_SYNCED:-true}" = true ]
+SH
+chmod 755 "$sync"
 
 # Synthetic git repos with local bare upstreams
 export GIT_CONFIG_NOSYSTEM=1
@@ -103,6 +118,10 @@ install_test_hooks
 # Fake CLI binaries
 cat > "$FAKE_BIN/chezmoi" <<'SH'
 #!/usr/bin/env bash
+if [[ "$1" == source-path ]]; then
+  echo "${FAKE_SOURCE:-$HOME/.local/share/chezmoi}"
+  exit 0
+fi
 if [[ "$1" == execute-template ]]; then
   echo "${FAKE_PERSONAL:-true}"
   exit 0
@@ -113,12 +132,6 @@ if [[ "$rc" -ne 0 ]]; then
   exit "$rc"
 fi
 exit 0
-SH
-
-cat > "$FAKE_BIN/skillshare" <<'SH'
-#!/usr/bin/env bash
-[[ "$*" == "diff -g --json" ]] || exit 1
-printf '{"targets":[{"synced":true}],"extras":[{"synced":%s}]}\n' "${FAKE_SYNCED:-true}"
 SH
 
 cat > "$FAKE_BIN/brew" <<'SH'
@@ -231,7 +244,7 @@ fail() {
 }
 
 # 1. chezmoi status error (exit 1) with empty stdout
-echo "[1/11] chezmoi status failure with empty stdout..."
+echo "[1/14] chezmoi status failure with empty stdout..."
 out="$TMP_DIR/t1.out"
 if run_doctor "$out" FAKE_CHEZMOI_RC=1; then
   cat "$out" >&2
@@ -241,7 +254,7 @@ grep -q 'chezmoi status failed' "$out" || { cat "$out" >&2; fail "scenario 1: mi
 passed=$((passed + 1))
 
 # 2. Snapshot 37h old
-echo "[2/11] stale restic snapshot (37h old)..."
+echo "[2/14] stale restic snapshot (37h old)..."
 out="$TMP_DIR/t2.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=stale; then
   cat "$out" >&2
@@ -251,7 +264,7 @@ grep -q 'stale' "$out" || { cat "$out" >&2; fail "scenario 2: missing stale warn
 passed=$((passed + 1))
 
 # 3. Empty JSON array [] from restic
-echo "[3/11] empty restic snapshot array..."
+echo "[3/14] empty restic snapshot array..."
 out="$TMP_DIR/t3.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=empty; then
   cat "$out" >&2
@@ -261,7 +274,7 @@ grep -q "no restic snapshots found for tag 'mac-backup'" "$out" || { cat "$out" 
 passed=$((passed + 1))
 
 # 4. restic auth error (exit 1) and output does NOT suggest backup-mac init
-echo "[4/11] restic auth error without suggesting backup-mac init..."
+echo "[4/14] restic auth error without suggesting backup-mac init..."
 out="$TMP_DIR/t4.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=auth_err; then
   cat "$out" >&2
@@ -275,7 +288,7 @@ fi
 passed=$((passed + 1))
 
 # 5. Unregistered LaunchAgent (launchctl print -> exit 1)
-echo "[5/11] unregistered LaunchAgent..."
+echo "[5/14] unregistered LaunchAgent..."
 out="$TMP_DIR/t5.out"
 if run_doctor "$out" FAKE_LAUNCHCTL_MODE=unloaded; then
   cat "$out" >&2
@@ -285,7 +298,7 @@ grep -q 'LaunchAgent not loaded' "$out" || { cat "$out" >&2; fail "scenario 5: m
 passed=$((passed + 1))
 
 # 6. Non-zero last exit code = 1 in LaunchAgent
-echo "[6/11] LaunchAgent non-zero last exit code..."
+echo "[6/14] LaunchAgent non-zero last exit code..."
 out="$TMP_DIR/t6.out"
 if run_doctor "$out" FAKE_LAUNCHCTL_MODE=nonzero_exit; then
   cat "$out" >&2
@@ -295,7 +308,7 @@ grep -q 'LaunchAgent last exit code = 1' "$out" || { cat "$out" >&2; fail "scena
 passed=$((passed + 1))
 
 # 7. Missing / non-executable pre-commit hook in one of the 3 public repos
-echo "[7/11] missing and non-executable pre-commit hook in public repo..."
+echo "[7/14] missing and non-executable pre-commit hook in public repo..."
 nvim_hook="$TEST_HOME/.config/nvim/$(git -C "$TEST_HOME/.config/nvim" rev-parse --git-path hooks/pre-commit)"
 chmod 644 "$nvim_hook"
 out="$TMP_DIR/t7a.out"
@@ -313,39 +326,70 @@ if run_doctor "$out"; then
 fi
 grep -q 'pre-commit hook missing' "$out" || { cat "$out" >&2; fail "scenario 7b: missing hook warning"; }
 install_test_hooks
+shared="$TMP_DIR/shared hooks"
+mkdir "$shared"
+cp "$nvim_hook" "$shared/pre-commit"
+git -C "$TEST_HOME/.config/nvim" config core.hooksPath "$shared"
+if run_doctor "$out"; then fail "accepted a shared hook with matching contents"; fi
+grep -q 'pre-commit hook outside the repository' "$out" || fail "missing shared hook warning"
+git -C "$TEST_HOME/.config/nvim" config --unset core.hooksPath
 passed=$((passed + 1))
 
 # 8. Completely healthy environment
-echo "[8/11] healthy environment..."
+echo "[8/14] healthy environment..."
 out="$TMP_DIR/t8.out"
 if ! run_doctor "$out"; then
   cat "$out" >&2
   fail "scenario 8: expected exit 0 for healthy environment"
 fi
 grep -q 'All checks passed.' "$out" || { cat "$out" >&2; fail "scenario 8: missing 'All checks passed.'"; }
+grep -q 'Setup review: .*new, 0 pending' "$out" || fail "missing setup review"
+if grep -q 'config:\.config/' "$out"; then fail "regular check printed individual IDs"; fi
+test ! -e "$TEST_HOME/.local/state/dotfiles-doctor" || fail "regular check saved decisions"
 passed=$((passed + 1))
 
-echo "[9/11] unsynced agent rules..."
+echo "[9/14] unsynced agent rules..."
 if run_doctor "$out" FAKE_SYNCED=false; then fail "missed Skillshare drift"; fi
 grep -q 'Skillshare global sync incomplete' "$out" || fail "missing sync warning"
 passed=$((passed + 1))
 
-echo "[10/11] missing dotfiles pre-push hook..."
+echo "[10/14] missing dotfiles pre-push hook..."
 rm "$TEST_HOME/.local/share/chezmoi/.git/hooks/pre-push"
 if run_doctor "$out"; then fail "missed missing pre-push hook"; fi
 grep -q 'pre-push hook missing' "$out" || fail "missing pre-push warning"
 install_test_hooks
 passed=$((passed + 1))
 
-echo "[11/11] public profile without private repos, secrets or backup..."
+echo "[11/14] public profile after a personal installation..."
+if run_doctor "$out" FAKE_PERSONAL=false FAKE_RESTIC_MODE=auth_err FAKE_LAUNCHCTL_MODE=unloaded; then
+  fail "did not detect a retained backup plist"
+fi
+grep -q 'public profile: personal backup' "$out" || fail "missing warning about the old backup schedule"
+if grep -q 'restic backup ===' "$out"; then fail "public profile queried private backup storage"; fi
+passed=$((passed + 1))
+
+echo "[12/14] public profile without private repos, secrets or backup..."
 mv "$TEST_HOME/.config/secrets" "$TMP_DIR/secrets"
 mv "$TEST_HOME/.config/skillshare" "$TMP_DIR/skillshare"
 mv "$TEST_HOME/Documents/notes" "$TMP_DIR/notes"
 mv "$TEST_HOME/Library/LaunchAgents" "$TMP_DIR/LaunchAgents"
-run_doctor "$out" FAKE_PERSONAL=false FAKE_SYNCED=false FAKE_RESTIC_MODE=auth_err || {
+run_doctor "$out" FAKE_PERSONAL=false FAKE_SYNCED=false FAKE_RESTIC_MODE=auth_err FAKE_LAUNCHCTL_MODE=unloaded || {
   cat "$out" >&2
   fail "public installation reported missing private components"
 }
 passed=$((passed + 1))
 
-echo "PASS: all $passed/11 dotfiles-doctor tests succeeded."
+echo "[13/14] public profile with a loaded backup job but no plist..."
+if run_doctor "$out" FAKE_PERSONAL=false; then fail "missed a loaded personal backup job"; fi
+grep -q 'public profile: personal backup' "$out" || fail "missing loaded job warning"
+passed=$((passed + 1))
+
+echo "[14/14] custom chezmoi source..."
+mv "$TEST_HOME/.local/share/chezmoi" "$TEST_HOME/alternate source"
+run_doctor "$out" FAKE_PERSONAL=false FAKE_LAUNCHCTL_MODE=unloaded FAKE_SOURCE="$TEST_HOME/alternate source" || {
+  cat "$out" >&2
+  fail "did not use the configured source for Brewfile, helpers and hooks"
+}
+passed=$((passed + 1))
+
+echo "PASS: all $passed/14 dotfiles-doctor tests succeeded."
