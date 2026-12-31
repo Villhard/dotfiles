@@ -20,7 +20,7 @@ class SecretsSyncTest(unittest.TestCase):
         bw = self.home / "bw"
         bw.write_text("""#!/bin/sh
 case "$1" in
-  sync) exit "$SYNC_STATUS" ;;
+  sync) if [ "$SYNC_STATUS" != 0 ]; then printf '%s' "$ITEMS" >&2; fi; exit "$SYNC_STATUS" ;;
   list) printf '%s' "$ITEMS" ;;
   *) exit 2 ;;
 esac
@@ -38,6 +38,7 @@ esac
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, int(fail), result.stderr)
+        return result
 
     def snapshot(self):
         return {p.name: (p.stat().st_ino, p.read_bytes()) for p in self.directory.iterdir()}
@@ -90,5 +91,32 @@ esac
     def test_failed_sync_preserves_files(self):
         self.sync({"OLD": "before"})
         before = self.snapshot()
-        self.sync({"NEW": "after"}, sync_status=1, fail=True)
+        result = self.sync({"NEW": "private-fixture"}, sync_status=1, fail=True)
+        self.assertNotIn("private-fixture", result.stdout + result.stderr)
         self.assertEqual(self.snapshot(), before)
+
+    def test_conflicting_path_aborts_before_any_write(self):
+        self.sync({"OLD": "before"})
+        other = self.home / "other"
+        other.write_text("untouched")
+        for path in (self.directory / "new", self.directory / "env"):
+            with self.subTest(path=path):
+                path.unlink(missing_ok=True)
+                path.symlink_to(other)
+                before = self.snapshot()
+                self.sync({"NEW": "after"}, fail=True)
+                self.assertEqual(self.snapshot(), before)
+                self.assertTrue(path.is_symlink())
+                path.unlink()
+        (self.directory / "new").mkdir()
+        self.sync({"NEW": "after"}, fail=True)
+        self.assertFalse((self.directory / "env").exists())
+        self.assertEqual((self.directory / "old").read_text(), "before")
+
+    def test_linked_directory_is_never_used_for_secrets(self):
+        elsewhere = self.home / "shared"
+        elsewhere.mkdir(mode=0o755)
+        self.directory.parent.mkdir(parents=True)
+        self.directory.symlink_to(elsewhere)
+        self.sync({"NEW": "after"}, fail=True)
+        self.assertEqual(list(elsewhere.iterdir()), [])

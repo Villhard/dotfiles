@@ -18,44 +18,51 @@ file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
-echo "=== 1. Secrets ==="
-SECRETS_DIR="$HOME/.config/secrets"
-if [[ -d "$SECRETS_DIR" ]]; then
-  dir_mode="$(file_mode "$SECRETS_DIR")"
-  if [[ "$dir_mode" == "700" ]]; then
-    ok "~/.config/secrets present (mode $dir_mode)"
-  else
-    warn "~/.config/secrets has mode $dir_mode (expected 700)"
-  fi
-else
-  warn "~/.config/secrets missing (run 'secrets-sync')"
+if ! personal="$(chezmoi execute-template '{{ .personal }}')" ||
+   [[ "$personal" != true && "$personal" != false ]]; then
+  echo "Cannot determine the chezmoi personal profile." >&2
+  exit 1
 fi
 
-ENV_FILE="$SECRETS_DIR/env"
-if [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
-  mode="$(file_mode "$ENV_FILE")"
-  if [[ "$mode" == "600" ]]; then
-    ok "~/.config/secrets/env present (mode $mode)"
-  else
-    warn "~/.config/secrets/env has mode $mode (expected 600)"
-  fi
-else
-  warn "~/.config/secrets/env missing (run 'secrets-sync')"
-fi
-
-MANIFEST="$SECRETS_DIR/.managed-keys.json"
-if [[ -e "$MANIFEST" || -L "$MANIFEST" ]]; then
-  if [[ -L "$MANIFEST" || ! -f "$MANIFEST" ]]; then
-    warn "~/.config/secrets/.managed-keys.json is not a regular file"
-  else
-    manifest_mode="$(file_mode "$MANIFEST")"
-    if [[ "$manifest_mode" != "600" ]]; then
-      warn "~/.config/secrets/.managed-keys.json has mode $manifest_mode (expected 600)"
+if [[ "$personal" == true || -e "$HOME/.config/secrets" ]]; then
+  echo "=== 1. Secrets ==="
+  SECRETS_DIR="$HOME/.config/secrets"
+  if [[ -d "$SECRETS_DIR" ]]; then
+    dir_mode="$(file_mode "$SECRETS_DIR")"
+    if [[ "$dir_mode" == "700" ]]; then
+      ok "~/.config/secrets present (mode $dir_mode)"
+    else
+      warn "~/.config/secrets has mode $dir_mode (expected 700)"
     fi
-    manifest_out="$TMP_DIR/managed-keys.out"
-    manifest_err="$TMP_DIR/managed-keys.err"
-    rc=0
-    python3 - "$SECRETS_DIR" "$MANIFEST" >"$manifest_out" 2>"$manifest_err" <<'PY' || rc=$?
+  else
+    warn "~/.config/secrets missing (run 'secrets-sync')"
+  fi
+
+  ENV_FILE="$SECRETS_DIR/env"
+  if [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
+    mode="$(file_mode "$ENV_FILE")"
+    if [[ "$mode" == "600" ]]; then
+      ok "~/.config/secrets/env present (mode $mode)"
+    else
+      warn "~/.config/secrets/env has mode $mode (expected 600)"
+    fi
+  else
+    warn "~/.config/secrets/env missing (run 'secrets-sync')"
+  fi
+
+  MANIFEST="$SECRETS_DIR/.managed-keys.json"
+  if [[ -e "$MANIFEST" || -L "$MANIFEST" ]]; then
+    if [[ -L "$MANIFEST" || ! -f "$MANIFEST" ]]; then
+      warn "~/.config/secrets/.managed-keys.json is not a regular file"
+    else
+      manifest_mode="$(file_mode "$MANIFEST")"
+      if [[ "$manifest_mode" != "600" ]]; then
+        warn "~/.config/secrets/.managed-keys.json has mode $manifest_mode (expected 600)"
+      fi
+      manifest_out="$TMP_DIR/managed-keys.out"
+      manifest_err="$TMP_DIR/managed-keys.err"
+      rc=0
+      python3 - "$SECRETS_DIR" "$MANIFEST" >"$manifest_out" 2>"$manifest_err" <<'PY' || rc=$?
 import json
 import os
 import stat
@@ -91,23 +98,26 @@ if bad:
 
 print(len(names))
 PY
-    if [[ "$rc" -eq 0 ]]; then
-      key_count="$(cat "$manifest_out")"
-      ok "managed secret files ($key_count) present (mode 600)"
-    elif [[ "$rc" -eq 3 ]]; then
-      while IFS= read -r line; do
-        [[ -n "$line" ]] && warn "~/.config/secrets/$line"
-      done <"$manifest_out"
-    else
-      err_msg=""
-      if [[ -s "$manifest_err" ]]; then
-        IFS= read -r err_msg <"$manifest_err"
+      if [[ "$rc" -eq 0 ]]; then
+        key_count="$(cat "$manifest_out")"
+        ok "managed secret files ($key_count) present (mode 600)"
+      elif [[ "$rc" -eq 3 ]]; then
+        while IFS= read -r line; do
+          [[ -n "$line" ]] && warn "~/.config/secrets/$line"
+        done <"$manifest_out"
+      else
+        err_msg=""
+        if [[ -s "$manifest_err" ]]; then
+          IFS= read -r err_msg <"$manifest_err"
+        fi
+        warn "~/.config/secrets/.managed-keys.json check failed${err_msg:+: $err_msg}"
       fi
-      warn "~/.config/secrets/.managed-keys.json check failed${err_msg:+: $err_msg}"
     fi
+  else
+    warn "~/.config/secrets/.managed-keys.json missing (run 'secrets-sync')"
   fi
 else
-  warn "~/.config/secrets/.managed-keys.json missing (run 'secrets-sync')"
+  ok "public profile: no personal secrets configured"
 fi
 
 echo "=== 2. chezmoi ==="
@@ -165,9 +175,17 @@ REPOS=(
   "$HOME/.local/share/chezmoi"
   "$HOME/.config/nvim"
   "$HOME/.config/mono-theme"
-  "$HOME/.config/skillshare"
-  "$HOME/Documents/notes"
 )
+if [[ "$personal" == true ]]; then
+  REPOS+=("$HOME/.config/skillshare" "$HOME/Documents/notes")
+  if skillshare diff -g --json 2>/dev/null | jq -e '
+      (.targets | length > 0) and (.extras | length > 0)
+      and all(.targets[], .extras[]; .synced == true)' >/dev/null; then
+    ok "global skills and rules synced"
+  else
+    warn "Skillshare global sync incomplete or unavailable (skillshare diff -g --json)"
+  fi
+fi
 for repo in "${REPOS[@]}"; do
   name="$(basename "$repo")"
   if [[ ! -e "$repo/.git" ]]; then
@@ -223,133 +241,113 @@ else
   warn "gitleaks not found in PATH"
 fi
 
-HOOK_TEMPLATE="$HOME/.local/share/chezmoi/.chezmoitemplates/gitleaks-pre-commit"
-if [[ ! -f "$HOOK_TEMPLATE" ]]; then
-  warn "gitleaks hook template missing ($HOOK_TEMPLATE)"
-fi
-
-PUBLIC_REPOS=(
-  "$HOME/.local/share/chezmoi"
-  "$HOME/.config/nvim"
-  "$HOME/.config/mono-theme"
-)
-for repo in "${PUBLIC_REPOS[@]}"; do
+check_hook() {
+  local repo="$1" kind="$2" template="$3" name hook_path
   name="$(basename "$repo")"
   if [[ ! -e "$repo/.git" ]]; then
-    warn "$name: cannot verify pre-commit hook (not a git repo)"
-    continue
-  fi
-
-  hook_rel_out="$TMP_DIR/hook-path.out"
-  hook_rc=0
-  git -C "$repo" rev-parse --git-path hooks/pre-commit >"$hook_rel_out" 2>/dev/null || hook_rc=$?
-  if [[ "$hook_rc" -ne 0 ]]; then
-    warn "$name: failed to resolve pre-commit hook path (exit $hook_rc)"
-    continue
-  fi
-
-  hook_rel="$(cat "$hook_rel_out")"
-  if [[ "$hook_rel" == /* ]]; then
-    hook_path="$hook_rel"
-  else
-    hook_path="$repo/$hook_rel"
-  fi
-
-  if [[ ! -f "$hook_path" ]]; then
-    warn "$name: pre-commit hook missing ($hook_path)"
+    warn "$name: cannot verify $kind hook (not a git repo)"
+  elif ! hook_path="$(git -C "$repo" rev-parse --path-format=absolute --git-path "hooks/$kind" 2>/dev/null)"; then
+    warn "$name: failed to resolve $kind hook path"
+  elif [[ ! -f "$hook_path" || -L "$hook_path" ]]; then
+    warn "$name: $kind hook missing or linked ($hook_path)"
   elif [[ ! -x "$hook_path" ]]; then
-    warn "$name: pre-commit hook is not executable ($hook_path)"
-  elif [[ ! -f "$HOOK_TEMPLATE" ]]; then
-    warn "$name: cannot compare pre-commit hook (template missing)"
-  elif ! cmp -s "$HOOK_TEMPLATE" "$hook_path"; then
-    warn "$name: pre-commit hook does not match template ($hook_path)"
+    warn "$name: $kind hook is not executable ($hook_path)"
+  elif [[ ! -f "$template" ]] || ! cmp -s "$template" "$hook_path"; then
+    warn "$name: $kind hook does not match template ($hook_path)"
   else
-    ok "$name: pre-commit hook installed"
+    ok "$name: $kind hook installed"
   fi
+}
+
+templates="$HOME/.local/share/chezmoi/.chezmoitemplates"
+for repo in "$HOME/.local/share/chezmoi" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
+  check_hook "$repo" pre-commit "$templates/gitleaks-pre-commit"
 done
+check_hook "$HOME/.local/share/chezmoi" pre-push "$templates/dotfiles-pre-push"
 
-echo "=== 6. LaunchAgent (com.willhard.restic-backup) ==="
-PLIST="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
-AGENT_TARGET="gui/$(id -u)/com.willhard.restic-backup"
+if [[ "$personal" == true || -f "$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist" ]]; then
+  echo "=== 6. LaunchAgent (com.willhard.restic-backup) ==="
+  PLIST="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
+  AGENT_TARGET="gui/$(id -u)/com.willhard.restic-backup"
 
-if [[ ! -f "$PLIST" ]]; then
-  warn "LaunchAgent plist missing ($PLIST)"
-elif ! command -v plutil >/dev/null 2>&1; then
-  warn "plutil not installed"
-else
-  rc=0
-  plutil -lint "$PLIST" >/dev/null 2>&1 || rc=$?
-  if [[ "$rc" -eq 0 ]]; then
-    ok "LaunchAgent plist valid ($PLIST)"
+  if [[ ! -f "$PLIST" ]]; then
+    warn "LaunchAgent plist missing ($PLIST)"
+  elif ! command -v plutil >/dev/null 2>&1; then
+    warn "plutil not installed"
   else
-    warn "LaunchAgent plist invalid (plutil exit $rc: $PLIST)"
-  fi
-fi
-
-if ! command -v launchctl >/dev/null 2>&1; then
-  warn "launchctl not installed"
-else
-  lc_out="$TMP_DIR/launchctl.out"
-  lc_err="$TMP_DIR/launchctl.err"
-  rc=0
-  launchctl print "$AGENT_TARGET" >"$lc_out" 2>"$lc_err" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    warn "LaunchAgent not loaded ($AGENT_TARGET, exit $rc)"
-  else
-    runs="$(awk -F' = ' '/^[[:space:]]*runs = / {print $2; exit}' "$lc_out")"
-    last_exit="$(awk -F' = ' '/^[[:space:]]*last exit code = / {print $2; exit}' "$lc_out")"
-    if [[ -n "$last_exit" && "$last_exit" != "0" && "$last_exit" != "(never exited)" ]]; then
-      warn "LaunchAgent last exit code = $last_exit"
-    elif [[ "$runs" == "0" ]]; then
-      ok "loaded (not yet executed by schedule; next at 03:30)"
-    else
-      ok "loaded (runs=${runs:-unknown}, last exit code=${last_exit:-unknown})"
-    fi
-  fi
-fi
-
-echo "=== 7. restic backup ==="
-PW_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
-REPO="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
-MAX_AGE_HOURS="${RESTIC_MAX_AGE_HOURS:-36}"
-
-rclone_ok=1
-if [[ "$REPO" == rclone:yandex:* ]]; then
-  if ! command -v rclone >/dev/null 2>&1; then
-    warn "rclone not installed"
-    rclone_ok=0
-  else
-    rclone_out="$TMP_DIR/rclone.out"
     rc=0
-    rclone listremotes >"$rclone_out" 2>/dev/null || rc=$?
-    if [[ "$rc" -ne 0 ]] || ! grep -q '^yandex:$' "$rclone_out"; then
-      warn "rclone remote 'yandex:' not configured (run: rclone config create yandex yandex)"
-      rclone_ok=0
+    plutil -lint "$PLIST" >/dev/null 2>&1 || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
+      ok "LaunchAgent plist valid ($PLIST)"
+    else
+      warn "LaunchAgent plist invalid (plutil exit $rc: $PLIST)"
     fi
   fi
-fi
 
-if ! command -v restic >/dev/null 2>&1; then
-  warn "restic not installed"
-elif [[ ! -r "$PW_FILE" ]]; then
-  warn "restic password not readable ($PW_FILE)"
-elif [[ "$rclone_ok" -eq 1 ]]; then
-  restic_out="$TMP_DIR/restic.out"
-  restic_err="$TMP_DIR/restic.err"
-  rc=0
-  RESTIC_REPOSITORY="$REPO" RESTIC_PASSWORD_FILE="$PW_FILE" \
-    restic snapshots --json --tag mac-backup --host "$(hostname)" --group-by host,tags --latest 1 \
-    >"$restic_out" 2>"$restic_err" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    warn "restic failed (auth/network/repo error, exit $rc)"
-    if [[ -s "$restic_err" ]]; then
-      head -n 3 "$restic_err" | sed 's/^/         /'
-    fi
+  if ! command -v launchctl >/dev/null 2>&1; then
+    warn "launchctl not installed"
   else
-    parse_out="$TMP_DIR/restic-parse.out"
-    parse_err="$TMP_DIR/restic-parse.err"
-    parse_rc=0
-    python3 - "$restic_out" "$MAX_AGE_HOURS" >"$parse_out" 2>"$parse_err" <<'PY' || parse_rc=$?
+    lc_out="$TMP_DIR/launchctl.out"
+    lc_err="$TMP_DIR/launchctl.err"
+    rc=0
+    launchctl print "$AGENT_TARGET" >"$lc_out" 2>"$lc_err" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+      warn "LaunchAgent not loaded ($AGENT_TARGET, exit $rc)"
+    else
+      runs="$(awk -F' = ' '/^[[:space:]]*runs = / {print $2; exit}' "$lc_out")"
+      last_exit="$(awk -F' = ' '/^[[:space:]]*last exit code = / {print $2; exit}' "$lc_out")"
+      if [[ -n "$last_exit" && "$last_exit" != "0" && "$last_exit" != "(never exited)" ]]; then
+        warn "LaunchAgent last exit code = $last_exit"
+      elif [[ "$runs" == "0" ]]; then
+        ok "loaded (not yet executed by schedule; next at 03:30)"
+      else
+        ok "loaded (runs=${runs:-unknown}, last exit code=${last_exit:-unknown})"
+      fi
+    fi
+  fi
+
+  echo "=== 7. restic backup ==="
+  PW_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
+  REPO="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
+  MAX_AGE_HOURS="${RESTIC_MAX_AGE_HOURS:-36}"
+
+  rclone_ok=1
+  if [[ "$REPO" == rclone:yandex:* ]]; then
+    if ! command -v rclone >/dev/null 2>&1; then
+      warn "rclone not installed"
+      rclone_ok=0
+    else
+      rclone_out="$TMP_DIR/rclone.out"
+      rc=0
+      rclone listremotes >"$rclone_out" 2>/dev/null || rc=$?
+      if [[ "$rc" -ne 0 ]] || ! grep -q '^yandex:$' "$rclone_out"; then
+        warn "rclone remote 'yandex:' not configured (run: rclone config create yandex yandex)"
+        rclone_ok=0
+      fi
+    fi
+  fi
+
+  if ! command -v restic >/dev/null 2>&1; then
+    warn "restic not installed"
+  elif [[ ! -r "$PW_FILE" ]]; then
+    warn "restic password not readable ($PW_FILE)"
+  elif [[ "$rclone_ok" -eq 1 ]]; then
+    restic_out="$TMP_DIR/restic.out"
+    restic_err="$TMP_DIR/restic.err"
+    rc=0
+    RESTIC_REPOSITORY="$REPO" RESTIC_PASSWORD_FILE="$PW_FILE" \
+      restic snapshots --json --tag mac-backup --host "$(hostname)" --group-by host,tags --latest 1 \
+      >"$restic_out" 2>"$restic_err" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+      warn "restic failed (auth/network/repo error, exit $rc)"
+      if [[ -s "$restic_err" ]]; then
+        head -n 3 "$restic_err" | sed 's/^/         /'
+      fi
+    else
+      parse_out="$TMP_DIR/restic-parse.out"
+      parse_err="$TMP_DIR/restic-parse.err"
+      parse_rc=0
+      python3 - "$restic_out" "$MAX_AGE_HOURS" >"$parse_out" 2>"$parse_err" <<'PY' || parse_rc=$?
 import json
 import sys
 from datetime import datetime, timezone
@@ -407,30 +405,33 @@ else:
     age_str = f"{age_hours:.1f}" if age_hours < 1 else f"{rounded:.0f}"
     print(f"OK\t{age_str}\t{latest_raw}")
 PY
-    if [[ "$parse_rc" -ne 0 ]]; then
-      err_msg=""
-      if [[ -s "$parse_err" ]]; then
-        IFS= read -r err_msg <"$parse_err"
+      if [[ "$parse_rc" -ne 0 ]]; then
+        err_msg=""
+        if [[ -s "$parse_err" ]]; then
+          IFS= read -r err_msg <"$parse_err"
+        fi
+        warn "failed to parse restic snapshots JSON${err_msg:+: $err_msg}"
+      else
+        IFS=$'\t' read -r snap_status snap_age snap_time <"$parse_out"
+        case "$snap_status" in
+          EMPTY)
+            warn "no restic snapshots found for tag 'mac-backup'"
+            ;;
+          STALE)
+            warn "restic snapshot is stale (${snap_age}h old > ${MAX_AGE_HOURS}h; last: ${snap_time})"
+            ;;
+          OK)
+            ok "last restic snapshot: ${snap_time} (${snap_age}h old)"
+            ;;
+          *)
+            warn "unexpected restic parser status: $snap_status"
+            ;;
+        esac
       fi
-      warn "failed to parse restic snapshots JSON${err_msg:+: $err_msg}"
-    else
-      IFS=$'\t' read -r snap_status snap_age snap_time <"$parse_out"
-      case "$snap_status" in
-        EMPTY)
-          warn "no restic snapshots found for tag 'mac-backup'"
-          ;;
-        STALE)
-          warn "restic snapshot is stale (${snap_age}h old > ${MAX_AGE_HOURS}h; last: ${snap_time})"
-          ;;
-        OK)
-          ok "last restic snapshot: ${snap_time} (${snap_age}h old)"
-          ;;
-        *)
-          warn "unexpected restic parser status: $snap_status"
-          ;;
-      esac
     fi
   fi
+else
+  ok "public profile: no personal backup configured"
 fi
 
 echo ""

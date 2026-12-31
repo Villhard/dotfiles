@@ -17,7 +17,7 @@ hook=.git/hooks/pre-commit
 bash "$tmp/install"
 cmp "$root/.chezmoitemplates/gitleaks-pre-commit" "$hook"
 test -x "$hook"
-file=dot_t3/private_userdata/private_keybindings.json
+file=private_dot_t3/private_userdata/private_keybindings.json
 mkdir -p "$(dirname "$file")"
 cp "$root/$file" "$file"
 cp "$root/.gitleaks.toml" .

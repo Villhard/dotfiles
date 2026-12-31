@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import socket
 import subprocess
 import sys
@@ -14,7 +15,6 @@ import urllib.request
 
 HOME = Path.home()
 STATE = HOME / ".local/state/local-models"
-LLAMA = "/opt/homebrew/bin/llama-server"
 SWEEP = HOME / ".cache/huggingface/hub/models--sweepai--sweep-next-edit-1.5B/snapshots/409016591c6c1a94f545f22328a85a3516118f34/sweep-next-edit-1.5b.q8_0.v2.gguf"
 
 MODELS = {
@@ -23,7 +23,7 @@ MODELS = {
         "health": "/health",
         "required": SWEEP,
         "command": [
-            LLAMA, "--model", str(SWEEP), "--ctx-size", "8192",
+            "--model", str(SWEEP), "--ctx-size", "8192",
             "--parallel", "1", "--gpu-layers", "99", "--offline",
             "--flash-attn", "on", "--cache-type-k", "q8_0",
             "--cache-type-v", "q8_0", "--cache-reuse", "256",
@@ -97,11 +97,14 @@ def main():
                 print(name + ": already running")
                 return
         else:
-            if loaded:
-                stop_job(target)
+            llama = shutil.which("llama-server")
+            if not llama:
+                raise RuntimeError("Missing llama-server (brew install llama.cpp)")
             required = config["required"]
             if not required.exists():
                 raise RuntimeError("Missing file: " + str(required))
+            if loaded:
+                stop_job(target)
             with socket.socket() as probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
@@ -112,7 +115,7 @@ def main():
             plist = STATE / (name + ".plist")
             plist_config = {
                 "Label": label,
-                "ProgramArguments": [*config["command"], "--host", "127.0.0.1", "--port", str(port)],
+                "ProgramArguments": [llama, *config["command"], "--host", "127.0.0.1", "--port", str(port)],
                 "RunAtLoad": True,
                 "KeepAlive": False,
                 "ExitTimeOut": 30,

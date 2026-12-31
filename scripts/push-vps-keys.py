@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -41,9 +42,13 @@ for k, v in payload.items():
 
 os.umask(0o077)
 t3_dir = Path.home() / ".t3"
+if t3_dir.is_symlink():
+    raise SystemExit("remote: refusing symlinked .t3 directory")
 t3_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-os.chmod(t3_dir, 0o700)
 env_path = t3_dir / "service.env"
+if env_path.is_symlink() or (env_path.exists() and not env_path.is_file()):
+    raise SystemExit("remote: service.env must be a regular file")
+os.chmod(t3_dir, 0o700)
 
 existing_lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
 kept = []
@@ -73,7 +78,11 @@ except Exception:
     raise
 
 t3_bin = os.environ.get("T3_BIN") or str(Path.home() / ".local/bin/t3")
-res = subprocess.run([t3_bin, "service", "restart"], check=False)
+try:
+    res = subprocess.run([t3_bin, "service", "restart"], check=False)
+except OSError as exc:
+    print(f"Updated {env_path} (0600), but T3 could not restart: {exc}", file=sys.stderr)
+    raise SystemExit(2)
 if res.returncode != 0:
     print(
         f"Updated {env_path} (0600), but `{t3_bin} service restart` exited with {res.returncode}.",
@@ -86,9 +95,13 @@ print(f"Updated {env_path} ({len(cleaned)} key(s)) and restarted T3 service.")
 
 
 def load_local_keys(secrets_dir: Path) -> dict[str, str]:
+    if secrets_dir.is_symlink():
+        raise ValueError("refusing symlinked secrets directory")
     keys: dict[str, str] = {}
     for env_name, filename in ALLOWLIST:
         path = secrets_dir / filename
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"{filename}: expected a regular file")
         if not path.exists():
             continue
         raw = path.read_text(encoding="utf-8")
@@ -116,17 +129,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Local secrets directory containing per-key files (default: ~/.config/secrets)",
     )
     args = parser.parse_args(argv)
+    if not args.target or args.target.startswith("-"):
+        parser.error("expected an SSH destination")
 
     try:
         keys = load_local_keys(args.secrets_dir)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"push-vps-keys: {exc}", file=sys.stderr)
         return 1
 
     ssh_bin = os.environ.get("PUSH_VPS_KEYS_SSH", "ssh")
     payload = json.dumps(keys)
+    # SSH forwards a command string to the remote login shell. Only JSON goes over stdin.
+    command = shlex.join(["python3", "-c", REMOTE_MERGE_SCRIPT])
     proc = subprocess.run(
-        [ssh_bin, args.target, "python3", "-c", REMOTE_MERGE_SCRIPT],
+        [ssh_bin, args.target, command],
         input=payload,
         text=True,
         check=False,

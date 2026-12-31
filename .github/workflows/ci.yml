@@ -48,6 +48,10 @@ jobs:
           test ! -e ~/.oh-my-zsh
           test ! -e ~/Documents/notes
           test ! -e ~/.config/ghostty
+          test "$(stat -c '%a' ~/.t3)" = 700
+          test ! -e ~/.t3/userdata/client-settings.json
+          test ! -e ~/.t3/userdata/keybindings.json
+          test -f ~/.t3/userdata/settings.json
           test -f ~/.config/nvim/init.lua
           python3 ~/.config/mono-theme/mono.py --check
           grep -q 'gh auth git-credential' ~/.gitconfig
@@ -57,6 +61,9 @@ jobs:
 
           codex = tomllib.loads(Path.home().joinpath(".codex/config.toml").read_text())
           assert "cua-driver" not in codex.get("mcp_servers", {})
+          assert codex["model_context_window"] == 500000
+          t3 = json.loads(Path.home().joinpath(".t3/userdata/settings.json").read_text())
+          assert t3["fallbackModelSelection"] is None
 
           text = Path.home().joinpath(".config/opencode/opencode.jsonc").read_text()
           stripped = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*', lambda m: m.group(0) if m.group(0).startswith('"') else "", text)

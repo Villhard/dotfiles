@@ -1,3 +1,4 @@
 # Agent scratch space: specs and tickets stay machine-local.
 .scratch/
 .backlog/
+.harness/

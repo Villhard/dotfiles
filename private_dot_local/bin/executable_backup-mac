@@ -99,6 +99,9 @@ CANDIDATE_PATHS=(
   "$HOME/.gnupg"
   "$HOME/.config/proxy.env"
   "$HOME/.config/linearmouse/linearmouse.json"
+  "$HOME/.config/ting/config.json"
+  "$HOME/.config/ting/micro"
+  "$HOME/.config/colab-llm/catalog.json"
   "$HOME/.config/lazysql"
   "$HOME/.config/slumber"
   "$HOME/.config/vi-mongo"
@@ -125,6 +128,9 @@ restic backup \
   --group-by host,tags \
   --exclude '.DS_Store' \
   --exclude "$HOME/.t3/userdata/statev2.sqlite*" \
+  --exclude "$HOME/.t3/userdata/server-owner.sqlite*" \
+  --exclude "$HOME/.t3/userdata/server-runtime.json" \
+  --exclude "$HOME/.t3/userdata/shell-environment-cache.json" \
   --exclude "$HOME/.t3/userdata/secrets" \
   --exclude "$HOME/.t3/userdata/logs" \
   --exclude "$HOME/.t3/userdata/usage-*" \

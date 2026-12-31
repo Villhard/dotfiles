@@ -8,7 +8,7 @@ id = "generic-api-key"
   [[rules.allowlists]]
   description = "T3 shortcut lines flagged as API keys"
   condition = "AND"
-  paths = ['''(?:^|/)dot_t3/private_userdata/private_keybindings\.json$''']
+  paths = ['''(?:^|/)(?:private_)?dot_t3/private_userdata/private_keybindings\.json$''']
   regexTarget = "line"
   regexes = ['''^\s*"key": "mod\+shift\+(?:enter|arrowup|arrowdown)",\s*$''']
 

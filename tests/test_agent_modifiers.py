@@ -7,8 +7,8 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
-SETTINGS_TEMPLATE = REPO / "dot_t3/private_userdata/modify_private_settings.json.tmpl"
-CLIENT_TEMPLATE = REPO / "dot_t3/private_userdata/modify_client-settings.json.tmpl"
+SETTINGS_TEMPLATE = REPO / "private_dot_t3/private_userdata/modify_private_settings.json.tmpl"
+CLIENT_TEMPLATE = REPO / "private_dot_t3/private_userdata/modify_client-settings.json.tmpl"
 MCP_TEMPLATE = REPO / "dot_gemini/config/modify_private_mcp_config.json.tmpl"
 TEST_HOME = "/tmp/agent-modifiers-home"
 

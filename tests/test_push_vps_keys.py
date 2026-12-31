@@ -28,7 +28,8 @@ def make_fake_ssh(bin_dir: Path, remote_home: Path, t3_exit: int = 0) -> tuple[P
         "env = dict(os.environ)\n"
         f"env['HOME'] = '{remote_home}'\n"
         f"env['T3_BIN'] = '{fake_t3}'\n"
-        "res = subprocess.run(sys.argv[2:], env=env)\n"
+        # OpenSSH joins the arguments. The login shell parses the resulting string.
+        "res = subprocess.run(['/bin/sh', '-c', ' '.join(sys.argv[2:])], env=env)\n"
         "raise SystemExit(res.returncode)\n",
         encoding="utf-8",
     )
@@ -92,9 +93,10 @@ class PushVpsKeysTest(unittest.TestCase):
             )
             service_env.chmod(0o644)
 
-            fake_ssh, _, t3_log = make_fake_ssh(root, remote)
+            fake_ssh, ssh_log, t3_log = make_fake_ssh(root, remote)
             res = self.run_push(secrets, fake_ssh)
             self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("or-val-123", ssh_log.read_text() + res.stdout + res.stderr)
             self.assertEqual(stat.S_IMODE(service_env.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(t3_dir.stat().st_mode), 0o700)
 
@@ -113,6 +115,29 @@ class PushVpsKeysTest(unittest.TestCase):
             res2 = self.run_push(secrets, fake_ssh)
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertEqual(service_env.read_text(encoding="utf-8"), content)
+
+    def test_refuses_linked_source_or_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            secrets = root / "secrets"
+            secrets.mkdir()
+            remote = root / "remote"
+            fake_ssh, ssh_log, t3_log = make_fake_ssh(root, remote)
+            other = root / "unmanaged"
+            other.write_text("unchanged")
+            source = secrets / "openrouter_api_key"
+            source.symlink_to(other)
+            self.assertNotEqual(self.run_push(secrets, fake_ssh).returncode, 0)
+            self.assertFalse(ssh_log.exists())
+            source.unlink()
+            source.write_text("test-only-value")
+            (remote / ".t3").mkdir()
+            dest = remote / ".t3/service.env"
+            dest.symlink_to(other)
+            self.assertNotEqual(self.run_push(secrets, fake_ssh).returncode, 0)
+            self.assertTrue(dest.is_symlink())
+            self.assertFalse(t3_log.exists())
+            self.assertEqual(other.read_text(), "unchanged")
 
     def test_restart_failure_reports_file_updated(self):
         with tempfile.TemporaryDirectory() as tmp:

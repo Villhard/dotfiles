@@ -310,7 +310,9 @@ if command -v zoxide >/dev/null 2>&1; then
 fi
 
 # ffmpeg-full is keg-only; prefer it over the regular ffmpeg formula.
-export PATH="/opt/homebrew/opt/ffmpeg-full/bin:$PATH"
+if [[ -n "$HOMEBREW_PREFIX" && -d "$HOMEBREW_PREFIX/opt/ffmpeg-full/bin" ]]; then
+  export PATH="$HOMEBREW_PREFIX/opt/ffmpeg-full/bin:$PATH"
+fi
 
 # Mono theme for the command line, see ~/Documents/notes/mono-theme.md.
 # Commands blue (func), quoted strings green (string), reserved words grey (muted),
@@ -341,7 +343,9 @@ ZSH_HIGHLIGHT_STYLES=(
 )
 
 # ── zsh-syntax-highlighting — must stay last, it wraps already-defined widgets ──
-[[ -r /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+if [[ -n "$HOMEBREW_PREFIX" && -r "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]]; then
+  source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+fi
 
 # Disable CLI telemetry
 export DO_NOT_TRACK=1

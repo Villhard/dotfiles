@@ -20,8 +20,8 @@ _dotfiles_path_setup() {
   fi
 
   # libpq (keg-only): psql, pg_dump, pg_restore в интерактивных и неинтерактивных шеллах.
-  if [[ -d /opt/homebrew/opt/libpq/bin ]]; then
-    export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
+  if [[ -n "$HOMEBREW_PREFIX" && -d "$HOMEBREW_PREFIX/opt/libpq/bin" ]]; then
+    export PATH="$HOMEBREW_PREFIX/opt/libpq/bin:$PATH"
   fi
 
   # mise: шимам не нужен precmd-хук, поэтому они работают и неинтерактивно.

@@ -6,31 +6,46 @@
 
 ## Быстрый старт на новом Mac
 
+Установи [Homebrew](https://brew.sh/). Для личного профиля сначала восстанови доступ к GitHub по SSH из Bitwarden или Time Machine. Проверь чтение обоих приватных репозиториев командой `git ls-remote git@github.com:Villhard/agent-harness.git HEAD` и аналогично для `Villhard/notes.git`.
+
 ```bash
-# 1. Поставить Homebrew и базовые инструменты
+# 1. Поставить базовые инструменты
 brew install chezmoi bitwarden-cli rclone restic python
+command -v jq >/dev/null || brew install jq
 
-# 2. Войти в Bitwarden
-# Для personal = true сначала восстанови SSH-доступ к GitHub:
-# chezmoi клонирует приватные agent-harness и notes по git@github.com.
-bw login
-
-# 3. Применить dotfiles (отвечать 'y' на вопрос про personal только при наличии SSH-доступа к приватным репо)
+# 2. Выбрать personal только при наличии доступа к обоим приватным репозиториям
 chezmoi init --apply Villhard/dotfiles
+(cd "$HOME" && mise install)
 
-# 4. Перезапустить оболочку, чтобы новый PATH из ~/.zshenv подхватился в текущей сессии
+# 3. Продолжить в новой оболочке
 exec zsh -l
+```
 
-# 5. Выгрузить API-ключи и RESTIC_PASSWORD из Bitwarden в ~/.config/secrets/ (0600)
+T3 использует Neon по умолчанию. Установи [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) отдельно от Brewfile. Запусти T3, Codex и OpenCode, войди в нужные аккаунты. Проверь раскладку, назначение Caps Lock и разрешения macOS для приложений.
+
+В публичном профиле достаточно `dotfiles-doctor`. В личном профиле подключи Bitwarden и существующий бэкап.
+
+```bash
+bw login
 secrets-sync
-
-# 6. Авторизовать Яндекс.Диск для restic и проверить доступ к снапшотам
+# Только если подключение yandex ещё не настроено
 rclone config create yandex yandex
 backup-mac snapshots
-
-# 7. Проверить состояние системы
 dotfiles-doctor
 ```
+
+Для переноса данных выбери снимок исходного Mac по имени хоста и времени. Введи его ID после `read`. Распакуй данные в отдельный пустой каталог.
+
+```bash
+export RESTIC_REPOSITORY="rclone:yandex:backups/mac-restic"
+export RESTIC_PASSWORD_FILE="$HOME/.config/secrets/restic_password"
+restic snapshots --tag mac-backup
+read -r SNAPSHOT_ID
+RESTORE_DIR="$(mktemp -d "$HOME/restic-restore.XXXXXXXX")"
+restic restore "${SNAPSHOT_ID:?Укажи ID снимка}" --verify --target "${RESTORE_DIR:?}"
+```
+
+При ошибке остановись. В приватной заметке `dotfiles-and-backup` описаны перенос настроек и восстановление SQLite. Перед первым бэкапом на новом Mac открой T3 и Handy, чтобы появились обе базы. Проверка свежести требует снимка именно нового хоста.
 
 ### Ручные зависимости MCP
 
@@ -49,8 +64,8 @@ dotfiles-doctor
 ```bash
 apt-get update && apt-get install -y sudo curl ca-certificates
 adduser dev && usermod -aG sudo dev
-mkdir -p /home/dev/.ssh && cp /root/.ssh/authorized_keys /home/dev/.ssh/
-chown -R dev:dev /home/dev/.ssh && chmod 700 /home/dev/.ssh && chmod 600 /home/dev/.ssh/authorized_keys
+install -d -o dev -g dev -m 700 /home/dev/.ssh
+test ! -e /home/dev/.ssh/authorized_keys && install -o dev -g dev -m 600 /root/.ssh/authorized_keys /home/dev/.ssh/authorized_keys
 ```
 
 Дальше под этим пользователем (`ssh dev@vps`):
@@ -84,6 +99,16 @@ opencode auth login
 python3 ~/.local/share/chezmoi/scripts/push-vps-keys.py dev@vps
 ```
 
+Скрипт передаёт только имеющиеся значения из разрешённого списка через stdin SSH. Отсутствие ключа на Mac оставляет старое значение на сервере. При ошибке перезапуска после записи ключи уже обновлены, проверь `t3 service status`.
+
+## Обновление существующей машины
+
+1. Проверь `chezmoi status --exclude=externals,scripts` и локальные правки в отдельных репозиториях. На Mac запусти `dotfiles-doctor`. При расхождениях сначала сохрани нужные правки в источнике. Для обычного файла используй `chezmoi re-add <файл>`, для частично управляемого JSON или TOML правь шаблон `modify_`.
+2. Запусти `chezmoi update -R`, чтобы подтянуть и внешние репозитории. Для применения собственных локальных правок достаточно `chezmoi apply`. Перед применением посмотри `chezmoi apply --dry-run --verbose` в своём терминале.
+3. Проверь `chezmoi status --exclude=externals,scripts`. В личном профиле проверь `skillshare diff -g --json`. На VPS также проверь `mise ls` и `t3 service status`.
+
+На VPS повторный запуск `vps-setup.sh` обновляет управляемый `vps.toml`, сохраняет `local.toml` и использует первый доступный профиль входа Bash. При повреждённых маркерах `dotfiles-vps` или ссылке на файл профиля скрипт останавливается. Сначала проверь исходный файл.
+
 ## Что внутри
 
 - **Shell:** `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.p10k.zsh`
@@ -94,8 +119,8 @@ python3 ~/.local/share/chezmoi/scripts/push-vps-keys.py dev@vps
 - **macOS и пакеты:** курированный `Brewfile` и `macos-defaults` (хуки `run_onchange_`)
 - **Скрипты (`~/.local/bin/`):**
   - `secrets-sync` — выгружает hidden-поля из Bitwarden в `~/.config/secrets/` (`env` и отдельные файлы, `0600`; `RESTIC_PASSWORD` — только в `restic_password`, без экспорта в `env`)
-  - `backup-mac` — зашифрованный офсайт-бэкап через `restic` + `rclone` (с безопасным снятием SQLite через `VACUUM INTO`)
-  - `dotfiles-doctor` — единая проверка секретов, `chezmoi`, `Brewfile`, `mono-theme`, всех git-репозиториев и `restic`
+  - `backup-mac` сохраняет зашифрованные копии через `restic` и `rclone`. Для SQLite используется `VACUUM INTO`. Из Ting берутся `config.json` и `micro/`, из Colab только `catalog.json`.
+  - `dotfiles-doctor` сверяет профиль, `chezmoi`, `Brewfile`, тему, репозитории и Git-хуки. В личном профиле дополнительно проверяет секреты, доставку скиллов и правил, LaunchAgent и свежесть снимка.
 - **Внешние репо:** `Villhard/nvim`, `Villhard/mono-theme`, Oh My Zsh и плагины (плюс опциональные приватные репо при `personal = true`)
 
 ## Безопасность

@@ -9,7 +9,6 @@ sync_managed_block() {
   local content="$2"
   local begin="# >>> dotfiles-vps >>>"
   local end="# <<< dotfiles-vps <<<"
-  touch "$file"
   python3 - "$file" "$begin" "$end" "$content" <<'PY'
 import os
 import sys
@@ -29,7 +28,13 @@ legacy_lines = {
     'command -v starship >/dev/null 2>&1 && eval "$(starship init bash)"',
 }
 
-lines = path.read_text(encoding="utf-8").splitlines()
+if path.is_symlink() or (path.exists() and not path.is_file()):
+    raise SystemExit(f"Refusing to replace non-regular profile: {path}")
+original = path.read_text(encoding="utf-8") if path.exists() else ""
+lines = original.splitlines()
+if (lines.count(begin) != lines.count(end) or lines.count(begin) > 1
+        or (begin in lines and lines.index(begin) > lines.index(end))):
+    raise SystemExit(f"Invalid dotfiles-vps markers in {path}; file left unchanged")
 out = []
 in_block = False
 for line in lines:
@@ -54,9 +59,11 @@ out.extend(content.splitlines())
 out.append(end)
 
 new_text = "\n".join(out) + "\n"
+if new_text == original:
+    raise SystemExit(0)
 fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
 try:
-    mode = os.stat(path).st_mode & 0o777
+    mode = os.stat(path).st_mode & 0o777 if path.exists() else 0o600
     os.fchmod(fd, mode)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(new_text)
@@ -88,10 +95,20 @@ main() {
     exit 1
   fi
 
+  # Never install the invoking project's mise tools or update a different dotfiles repo.
+  cd "$HOME"
+  local source="$HOME/.local/share/chezmoi"
+  if [[ -e "$source/.git" ]]; then
+    case "$(git -C "$source" config --get remote.origin.url)" in
+      https://github.com/Villhard/dotfiles|https://github.com/Villhard/dotfiles.git|git@github.com:Villhard/dotfiles.git) ;;
+      *) echo "Unexpected origin in $source; leaving this checkout alone." >&2; return 1 ;;
+    esac
+  fi
+
   echo "==> 1/7 Base apt packages"
   sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update
   sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y \
-    git curl jq tmux unzip build-essential python3-venv sqlite3 restic
+    ca-certificates git openssh-client curl jq tmux unzip build-essential python3-venv sqlite3 restic
 
   echo "==> 2/7 mise and declarative VPS CLI tools"
   export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
@@ -100,7 +117,12 @@ main() {
   fi
 
   mkdir -p "$HOME/.config/mise/conf.d"
-  cat > "$HOME/.config/mise/conf.d/vps.toml" <<'EOF'
+  local tools="$HOME/.config/mise/conf.d/vps.toml"
+  if [[ -L "$tools" || ( -e "$tools" && ! -f "$tools" ) ]]; then
+    echo "Refusing to replace non-regular file: $tools" >&2
+    return 1
+  fi
+  cat > "$tools" <<'EOF'
 # Managed by vps-setup.sh. Put personal extra tools in ~/.config/mise/conf.d/local.toml.
 [tools]
 neovim = "0.12"
@@ -152,14 +174,15 @@ case $- in
 esac
 EOF
 )
-  sync_managed_block "$HOME/.bashrc" "$bashrc_block"
-  sync_managed_block "$HOME/.profile" "$profile_block"
-
+  local login_profile="$HOME/.profile" override
   for override in "$HOME/.bash_profile" "$HOME/.bash_login"; do
-    if [[ -e "$override" ]]; then
-      echo "WARN: $override exists and causes bash login shells to skip ~/.profile." >&2
+    if [[ -f "$override" && -r "$override" ]]; then
+      login_profile="$override"
+      break
     fi
   done
+  sync_managed_block "$HOME/.bashrc" "$bashrc_block"
+  sync_managed_block "$login_profile" "$profile_block"
 
   echo "==> 3/7 skillshare (required before chezmoi apply)"
   if ! command -v skillshare >/dev/null 2>&1; then
@@ -167,7 +190,7 @@ EOF
   fi
 
   echo "==> 4/7 GitHub authentication (HTTPS)"
-  if ! gh auth status >/dev/null 2>&1; then
+  if ! gh auth status --hostname github.com >/dev/null 2>&1; then
     gh auth login --hostname github.com --git-protocol https --web --scopes workflow
   fi
 

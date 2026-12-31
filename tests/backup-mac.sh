@@ -25,6 +25,20 @@ HANDY_DB="$TEST_HOME/Library/Application Support/com.pais.handy/history.db"
 
 sqlite3 "$T3_DB" "CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT); INSERT INTO items (val) VALUES ('t3-ok');"
 sqlite3 "$HANDY_DB" "CREATE TABLE history (id INTEGER PRIMARY KEY, text TEXT); INSERT INTO history (text) VALUES ('handy-ok');"
+T3_DIR="$TEST_HOME/.t3/userdata"
+mkdir -p "$T3_DIR/secrets" "$T3_DIR/logs" "$T3_DIR/attachments" "$T3_DIR/server-browser"
+for file in server-owner.sqlite server-owner.sqlite-journal server-runtime.json shell-environment-cache.json \
+            secrets/session logs/run server-browser/cache usage-scan-cache-v1.json; do
+  printf 'temporary\n' > "$T3_DIR/$file"
+done
+printf '{"test":true}\n' > "$T3_DIR/settings.json"
+printf 'attachment\n' > "$T3_DIR/attachments/fixture.txt"
+mkdir -p "$TEST_HOME/.config/ting/micro" "$TEST_HOME/.config/colab-llm"
+printf '{"version":1}\n' > "$TEST_HOME/.config/ting/config.json"
+printf 'name: test\n' > "$TEST_HOME/.config/ting/micro/fixture.yaml"
+printf '{"models":[]}\n' > "$TEST_HOME/.config/colab-llm/catalog.json"
+touch "$TEST_HOME/.config/ting/scratchpad.md" "$TEST_HOME/.config/ting/micro-errors.log"
+touch "$TEST_HOME/.config/colab-llm/profile" "$TEST_HOME/.config/colab-llm/model"
 
 snapshot_count() {
   restic snapshots --json | python3 -c "import json, sys; data = json.load(sys.stdin); print(len(data) if data else 0)"
@@ -113,7 +127,27 @@ mv "$TMP_DIR/t3-backup.sqlite" "$T3_DB"
 echo "[5/5] Testing restore integrity and restic forget grouping..."
 RESTORE_DIR="$TMP_DIR/restore"
 mkdir -p "$RESTORE_DIR"
-restic restore latest --target "$RESTORE_DIR" >/dev/null
+restic restore latest --verify --target "$RESTORE_DIR" >/dev/null
+
+RESTORED_SETTINGS="$(find "$RESTORE_DIR" -path '*/.t3/userdata/settings.json' -print -quit)"
+test -n "$RESTORED_SETTINGS"
+RESTORED_USERDATA="$(dirname "$RESTORED_SETTINGS")"
+cmp "$T3_DIR/settings.json" "$RESTORED_SETTINGS"
+cmp "$T3_DIR/attachments/fixture.txt" "$RESTORED_USERDATA/attachments/fixture.txt"
+RESTORED_CONFIG="$RESTORED_USERDATA/../../.config"
+for file in ting/config.json ting/micro/fixture.yaml colab-llm/catalog.json; do
+  cmp "$TEST_HOME/.config/$file" "$RESTORED_CONFIG/$file"
+done
+for file in ting/scratchpad.md ting/micro-errors.log colab-llm/profile colab-llm/model; do
+  test ! -e "$RESTORED_CONFIG/$file" || { echo "FAIL: restored $file" >&2; exit 1; }
+done
+for file in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm server-owner.sqlite server-owner.sqlite-journal \
+            server-runtime.json shell-environment-cache.json secrets logs server-browser usage-scan-cache-v1.json; do
+  if [[ -e "$RESTORED_USERDATA/$file" ]]; then
+    echo "FAIL: restored non-portable T3 state: $file" >&2
+    exit 1
+  fi
+done
 
 RESTORED_T3="$(find "$RESTORE_DIR" -name 't3-statev2.sqlite' -print -quit)"
 RESTORED_HANDY="$(find "$RESTORE_DIR" -name 'handy-history.db' -print -quit)"
