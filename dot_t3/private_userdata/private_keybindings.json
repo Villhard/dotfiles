@@ -1,21 +1,11 @@
 [
   {
-    "key": "ctrl+tab",
-    "command": "thread.next",
-    "when": "isDesktop"
-  },
-  {
-    "key": "ctrl+shift+tab",
-    "command": "thread.previous",
-    "when": "isDesktop"
-  },
-  {
-    "key": "ctrl+shift+,",
+    "key": "ctrl+mod+,",
     "command": "composer.decreaseEffort",
     "when": "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)"
   },
   {
-    "key": "ctrl+shift+.",
+    "key": "ctrl+mod+.",
     "command": "composer.increaseEffort",
     "when": "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)"
   },
@@ -333,14 +323,6 @@
     "command": "editor.openFavorite"
   },
   {
-    "key": "mod+shift+[",
-    "command": "thread.previous"
-  },
-  {
-    "key": "mod+shift+]",
-    "command": "thread.next"
-  },
-  {
     "key": "cmd+shift+[",
     "command": "terminal.previous",
     "when": "terminalFocus && isMac"
@@ -523,6 +505,11 @@
   {
     "key": "ctrl+i",
     "command": "thread.recent.next",
+    "when": "!terminalFocus"
+  },
+  {
+    "key": "ctrl+mod+r",
+    "command": "thread.regenerateTitle",
     "when": "!terminalFocus"
   }
 ]
