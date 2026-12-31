@@ -146,6 +146,17 @@ else
   sed 's/^/         /' "$chezmoi_out"
 fi
 
+mac_checks=(defaults)
+if [[ "$personal" == true ]]; then mac_checks+=(caches); fi
+for group in "${mac_checks[@]}"; do
+  if result=$(bash "$DOTFILES_SOURCE/scripts/macos-settings.sh" --check "$group" 2>&1); then
+    ok "macOS $group match"
+  else
+    warn "macOS $group differ or could not be checked"
+    printf '%s\n' "$result" | sed 's/^/         /'
+  fi
+done
+
 echo "=== 3. Homebrew Brewfile ==="
 BREWFILE="$DOTFILES_SOURCE/Brewfile"
 if command -v brew >/dev/null 2>&1 && [[ -f "$BREWFILE" ]]; then

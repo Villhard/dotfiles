@@ -41,6 +41,15 @@ chmod 600 \
 # Brewfile, hook template, mono-theme script, LaunchAgent plist
 printf 'brew "git"\n' > "$TEST_HOME/.local/share/chezmoi/Brewfile"
 cp "$REPO_ROOT/scripts/dotfiles-coverage.py" "$TEST_HOME/.local/share/chezmoi/scripts/"
+cat > "$TEST_HOME/.local/share/chezmoi/scripts/macos-settings.sh" <<'SH'
+set -eu
+test "$1" = --check
+if [[ "$2" == caches ]]; then test "${FAKE_PERSONAL:-true}" = true; fi
+if [[ "$2" == "${FAKE_MAC_DRIFT:-}" ]]; then
+  echo "unexpected setting in $2"
+  exit 1
+fi
+SH
 cp "$REPO_ROOT/private_dot_local/bin/executable_backup-mac" "$TEST_HOME/.local/bin/backup-mac"
 chmod 755 "$TEST_HOME/.local/bin/backup-mac"
 cp "$TEMPLATE_SRC" "$TEST_HOME/.local/share/chezmoi/.chezmoitemplates/gitleaks-pre-commit"
@@ -344,6 +353,11 @@ if ! run_doctor "$out"; then
 fi
 grep -q 'All checks passed.' "$out" || { cat "$out" >&2; fail "scenario 8: missing 'All checks passed.'"; }
 grep -q 'Setup review: .*new, 0 pending' "$out" || fail "missing setup review"
+for group in defaults caches; do
+  grep -q "macOS $group match" "$out" || fail "missing macOS $group check"
+  if run_doctor "$TMP_DIR/drift" FAKE_MAC_DRIFT="$group"; then fail "missed macOS $group drift"; fi
+  grep -q "unexpected setting in $group" "$TMP_DIR/drift" || fail "missing macOS $group detail"
+done
 if grep -q 'config:\.config/' "$out"; then fail "regular check printed individual IDs"; fi
 test ! -e "$TEST_HOME/.local/state/dotfiles-doctor" || fail "regular check saved decisions"
 passed=$((passed + 1))

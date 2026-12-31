@@ -35,6 +35,9 @@ _dotfiles_path_setup() {
 
 _dotfiles_path_setup
 
+# Default for shell tools, including non-interactive zsh.
+export EDITOR="${EDITOR:-nvim}"
+
 # BrowserSkill: daemon не обновляет себя сам, обновление вручную через `bsk update`
 export BSK_AUTO_UPDATE=off
 

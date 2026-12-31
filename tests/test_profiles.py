@@ -68,6 +68,8 @@ class ProfileTest(unittest.TestCase):
             profile = dict(os_name=system, personal=personal, ci=ci)
             scripts = self.chezmoi("managed", "--include=scripts", "--source", ROOT, **profile)
             self.assertEqual("15-notes.sh" in scripts, system == "darwin" and personal and not ci)
+            self.assertEqual("41-time-machine.sh" in scripts, system == "darwin" and personal and not ci)
+            self.assertEqual("40-macos-defaults.sh" in scripts, system == "darwin")
             externals = self.chezmoi("managed", "--include=externals", "--source", ROOT, **profile)
             self.assertNotIn("Documents/notes", externals)
             self.assertIn(".config/mono-theme", externals)
@@ -85,6 +87,19 @@ class ProfileTest(unittest.TestCase):
             servers = data["mcp"]["servers"]
             self.assertEqual("notes" in servers, expected)
             self.assertEqual("cua-driver" in servers, system == "darwin")
+
+    def test_shell_editor_default_and_global_finder_ignore(self):
+        (self.home / ".config/git").mkdir(parents=True)
+        self.chezmoi("apply", "--source", ROOT, "--exclude=externals,scripts",
+                     self.home / ".zshenv", self.home / ".config/git/ignore")
+        self.env.pop("EDITOR", None)
+        shell = ["zsh", "-fc", 'source "$HOME/.zshenv"; print -r -- "$EDITOR"']
+        self.assertEqual(self.cmd(*shell), ["nvim"])
+        self.env["EDITOR"] = "custom"
+        self.assertEqual(self.cmd(*shell), ["custom"])
+        self.assertEqual(self.cmd("git", "-C", self.notes, "check-ignore", "--no-index",
+                                  ".DS_Store", "nested/.DS_Store", ".DS_Store.txt", ".harness/example"),
+                         [".DS_Store", "nested/.DS_Store", ".harness/example"])
 
     def test_t3cursor_only_on_personal_mac_and_poetry_only_on_mac(self):
         cursor = {".local/bin/t3cursor", "35-t3cursor.sh", "Library/Application Support/T3Cursor/manage.sh",

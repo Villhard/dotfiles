@@ -137,6 +137,14 @@ python3 "$(chezmoi source-path)/scripts/push-vps-keys.py" dev@vps
 - Проверь `chezmoi apply --dry-run --verbose <файл>` в своём терминале. Вывод может содержать личные данные. Выполни `chezmoi apply <файл>`, затем `chezmoi verify <файл>`. Повторный предварительный просмотр должен быть пустым.
 - При установке или удалении переносимого пакета обнови [Brewfile](Brewfile). Проверь `brew bundle check --file="$(chezmoi source-path)/Brewfile" --no-upgrade`.
 
+### Настройки macOS
+
+В новых сессиях Zsh редактор по умолчанию — `nvim`. Явно заданный `EDITOR` сохраняется. Общий файл `~/.config/git/ignore` исключает `.DS_Store` в любом каталоге.
+
+[Список настроек](scripts/macos-settings.sh) используют и chezmoi, и `dotfiles-doctor`. Он охватывает клавиатуру, Dock и Finder, включая расширения файлов и строку пути. Хук `40-macos-defaults.sh` применяет изменения при обновлении списка. Если Finder ещё показывает старые значения, дождись окончания копирования файлов и перезапусти Finder. После ручной правки или обновления macOS вернуть настройки можно командой `bash "$(chezmoi source-path)/scripts/macos-settings.sh" --apply defaults`.
+
+На личном Mac при каждом `chezmoi apply` хук `41-time-machine.sh` проверяет четыре кеша — `~/.cache/uv`, `~/.npm/_cacache`, `~/.bun/install/cache` и `~/go/pkg/mod`. Он добавляет в исключения Time Machine только существующие каталоги. После пересоздания кеша достаточно снова выполнить `chezmoi apply "$HOME/41-time-machine.sh"`. Расписание и содержимое старых копий остаются прежними. Команда `dotfiles-doctor` только проверяет настройки и исключения.
+
 ## Что ещё стоит перенести с Mac
 
 Обычный `dotfiles-doctor` показывает число находок в строке `Setup review`. Это подсказки для разбора. Если у части папок нет доступа, `--review config` покажет доступные результаты и пропуски. Код завершения будет ненулевым.
