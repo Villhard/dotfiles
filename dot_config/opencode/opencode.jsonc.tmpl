@@ -166,7 +166,7 @@
           }
         }
       }
-    },
+    }{{ if .personal }},
     "colab": {
       "name": "Google Colab (llama.cpp)",
       "package": "@opencode/ai/providers/openai-compatible",
@@ -189,7 +189,7 @@
           }
         }
       }
-    }
+    }{{ end }}
   },
   "mcp": {
     "servers": {

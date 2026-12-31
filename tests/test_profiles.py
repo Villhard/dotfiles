@@ -103,6 +103,11 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(mcp["mcpServers"]["cua-driver"]["command"], str(self.home / ".local/bin/cua-driver"))
         cursor = self.home / ".local/bin/t3cursor"
         self.assertEqual(cursor.is_symlink(), personal)
+        for name in ("colab-llm", "colab-safety-stop"):
+            tool = self.home / ".local/bin" / name
+            self.assertEqual(tool.exists(), personal, name)
+            if personal:
+                self.assertTrue(os.access(tool, os.X_OK), name)
         self.assertFalse((self.home / "Library/LaunchAgents").exists())
         if personal:
             self.assertTrue(os.access(cursor, os.X_OK))
@@ -115,11 +120,14 @@ class ProfileTest(unittest.TestCase):
     def test_full_personal_profile_is_repeatable(self):
         self.check_full_profile(True)
         # A profile change should stop managing personal files without deleting
-        # existing local data. The notes integration follows the active profile.
+        # existing local data. OpenCode integrations follow the active profile.
         config = self.home / ".config/chezmoi/chezmoi.toml"
         previous = config.read_text()
         harness = self.home / ".config/skillshare/home.md"
         harness.write_text("local edits")
+        catalog = self.home / ".config/colab-llm/catalog.json"
+        catalog.parent.mkdir()
+        catalog.write_text('{"models": {}}')
         for personal in (False, True):
             with self.subTest(personal=personal):
                 config.write_text(previous if personal else previous.replace("personal = true", "personal = false"))
@@ -127,6 +135,9 @@ class ProfileTest(unittest.TestCase):
                 lines = (self.home / ".config/opencode/opencode.jsonc").read_text().splitlines()
                 data = json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
                 self.assertEqual("notes" in data["mcp"]["servers"], personal)
+                self.assertEqual("colab" in data["providers"], personal)
+                self.assertTrue((self.home / ".local/bin/colab-llm").is_file())
+                self.assertEqual(catalog.read_text(), '{"models": {}}')
                 self.assertEqual(harness.read_text(), "local edits")
                 self.assertFalse((self.home / "Library/LaunchAgents").exists())
 
@@ -200,11 +211,12 @@ class ProfileTest(unittest.TestCase):
                 self.assertEqual(".config/skillshare" in externals, personal)
                 self.assertIn(".config/mono-theme", externals)
 
-    def test_notes_search_only_on_personal_mac(self):
+    def test_personal_tools_and_opencode_integrations(self):
         for personal in (True, False):
             with self.subTest(personal=personal):
                 files = self.chezmoi("managed", "--include=files", "--source", ROOT, personal=personal)
-                self.assertEqual(".local/bin/search_notes" in files, personal)
+                for name in ("search_notes", "colab-llm", "colab-safety-stop"):
+                    self.assertEqual(f".local/bin/{name}" in files, personal, name)
                 self.assertFalse(any(f.startswith("Library/LaunchAgents/") for f in files))
                 config = self.home / ".config/opencode/opencode.jsonc"
                 rendered = self.chezmoi("cat", "--source", ROOT, config, personal=personal)
@@ -213,7 +225,7 @@ class ProfileTest(unittest.TestCase):
                 self.assertEqual("notes" in servers, personal)
                 self.assertIn("cua-driver", servers)
                 self.assertIn("dictator", servers)
-                self.assertIn("colab", data["providers"])
+                self.assertEqual("colab" in data["providers"], personal)
 
     def test_zshenv_without_optional_secrets_succeeds_in_strict_shells(self):
         shutil.copy(ROOT / "dot_zshenv", self.home / ".zshenv")
