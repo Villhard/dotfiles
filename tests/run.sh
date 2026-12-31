@@ -34,7 +34,6 @@ start_suite() {
   names+=("$name")
 }
 
-start_suite backup bash tests/backup-mac.sh
 start_suite hooks bash tests/gitleaks-hooks.sh
 start_suite doctor bash tests/dotfiles-doctor.sh
 start_suite python python3 -B -m unittest discover -s tests -v

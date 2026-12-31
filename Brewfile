@@ -16,8 +16,6 @@ brew "just"
 brew "jq" unless File.executable?("/usr/bin/jq")
 brew "mise"
 brew "direnv"
-brew "rclone"
-brew "restic"
 brew "unison"
 
 # Shell & terminal CLI

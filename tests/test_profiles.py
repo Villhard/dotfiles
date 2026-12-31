@@ -2,7 +2,6 @@
 
 import json
 import os
-import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -103,13 +102,10 @@ class ProfileTest(unittest.TestCase):
         mcp = json.loads((self.home / ".gemini/config/mcp_config.json").read_text())
         self.assertEqual(mcp["mcpServers"]["cua-driver"]["command"], str(self.home / ".local/bin/cua-driver"))
         cursor = self.home / ".local/bin/t3cursor"
-        agent = self.home / "Library/LaunchAgents/com.willhard.restic-backup.plist"
         self.assertEqual(cursor.is_symlink(), personal)
-        self.assertEqual(agent.exists(), personal)
+        self.assertFalse((self.home / "Library/LaunchAgents").exists())
         if personal:
             self.assertTrue(os.access(cursor, os.X_OK))
-            self.assertEqual(plistlib.loads(agent.read_bytes())["ProgramArguments"],
-                             [str(self.home / ".local/bin/backup-mac"), "run"])
         for script in self.source.glob("run_*.sh.tmpl"):
             lines = self.cmd("chezmoi", "execute-template", "--source", self.source, "--file", script)
             subprocess.run(["/bin/bash", "-n"], input="\n".join(lines), text=True, env=self.env, check=True)
@@ -132,10 +128,37 @@ class ProfileTest(unittest.TestCase):
                 data = json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
                 self.assertEqual("notes" in data["mcp"]["servers"], personal)
                 self.assertEqual(harness.read_text(), "local edits")
-                self.assertTrue((self.home / "Library/LaunchAgents/com.willhard.restic-backup.plist").is_file())
+                self.assertFalse((self.home / "Library/LaunchAgents").exists())
 
     def test_full_public_profile_is_repeatable(self):
         self.check_full_profile(False)
+
+    def test_one_file_round_trip_leaves_other_settings_and_scripts_alone(self):
+        relative = "dot_config/ghostty/config"
+        source = self.source / relative
+        source.parent.mkdir(parents=True)
+        source.write_text("font-size = 16\n")
+        (self.source / "dot_unrelated").write_text("unchanged")
+        (self.source / "run_after_99-probe.sh").write_text(
+            '#!/bin/sh\ntouch "$HOME/unexpected-run"\nexit 1\n'
+        )
+        self.commit(self.source)
+        self.cmd("chezmoi", "init", "--no-tty", "--promptBool",
+                 "Clone personal private repos (agent-harness, notes)=false", "Villhard/dotfiles")
+        target = self.home / ".config/ghostty/config"
+        self.cmd("chezmoi", "apply", "--no-tty", "--parent-dirs", target)
+        repo = Path(self.cmd("chezmoi", "source-path")[0])
+        first = self.cmd("git", "-C", repo, "rev-parse", "HEAD")[0]
+        target.write_text("font-size = 17\n")
+        self.cmd("chezmoi", "re-add", target)
+        self.assertEqual((repo / relative).read_text(), target.read_text())
+        self.commit(repo)
+        self.cmd("git", "-C", repo, "restore", "--source", first, "--worktree", "--", relative)
+        self.cmd("chezmoi", "apply", "--no-tty", target)
+        self.cmd("chezmoi", "verify", target)
+        self.assertEqual(target.read_text(), "font-size = 16\n")
+        self.assertFalse((self.home / ".unrelated").exists())
+        self.assertFalse((self.home / "unexpected-run").exists())
 
     def test_rejects_non_mac_before_prompting_or_writing_config(self):
         # init renders the config before --override-data takes effect.
@@ -168,8 +191,7 @@ class ProfileTest(unittest.TestCase):
         for personal in (True, False):
             with self.subTest(personal=personal):
                 scripts = self.chezmoi("managed", "--include=scripts", "--source", ROOT, personal=personal)
-                for name in ("15-notes.sh", "30-skillshare-sync.sh", "35-t3cursor.sh",
-                             "41-time-machine.sh", "50-restic-launchagent.sh"):
+                for name in ("15-notes.sh", "30-skillshare-sync.sh", "35-t3cursor.sh"):
                     self.assertEqual(name in scripts, personal, name)
                 for name in ("10-brew-bundle.sh", "40-macos-defaults.sh", "45-gitleaks-hooks.sh"):
                     self.assertIn(name, scripts)
@@ -183,7 +205,7 @@ class ProfileTest(unittest.TestCase):
             with self.subTest(personal=personal):
                 files = self.chezmoi("managed", "--include=files", "--source", ROOT, personal=personal)
                 self.assertEqual(".local/bin/search_notes" in files, personal)
-                self.assertEqual("Library/LaunchAgents/com.willhard.restic-backup.plist" in files, personal)
+                self.assertFalse(any(f.startswith("Library/LaunchAgents/") for f in files))
                 config = self.home / ".config/opencode/opencode.jsonc"
                 rendered = self.chezmoi("cat", "--source", ROOT, config, personal=personal)
                 data = json.loads("\n".join(line for line in rendered if not line.lstrip().startswith("//")))

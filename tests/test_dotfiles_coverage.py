@@ -24,7 +24,6 @@ class CoverageTest(unittest.TestCase):
         scripts = self.home / ".local/share/chezmoi/scripts"
         scripts.mkdir(parents=True)
         shutil.copy(ROOT / "scripts/dotfiles-coverage.py", scripts)
-        shutil.copy(ROOT / "private_dot_local/bin/executable_backup-mac", self.bin / "backup-mac")
         (self.bin / "chezmoi").write_text("""#!/bin/sh
 if [ "$1" = source-path ]; then echo "$HOME/.local/share/chezmoi"; exit 0; fi
 test "$1" = managed || exit 1
@@ -44,12 +43,11 @@ esac
         for script in self.bin.iterdir():
             script.chmod(0o755)
         for folder in (".config/new tool", ".config/secrets", ".config/nvim", ".config/editor",
-                       ".config/ting", ".config/rclone", ".config/myrepo/.git",
+                       ".config/ting", ".config/myrepo/.git",
                        "Library/Application Support/Cache", "Library/Application Support/My App"):
             (self.home / folder).mkdir(parents=True)
         (self.home / ".config/ting/config.json").touch()
         (self.home / ".config/new tool/config.toml").touch()
-        (self.home / ".config/rclone/rclone.conf").touch()
         (self.home / ".config/link").symlink_to(self.home / ".config/new tool")
         (self.home / "Library/Application Support/Cache/cache.db").touch()
         (self.home / "Library/Application Support/My App/settings.json").write_text("never print this")
@@ -103,13 +101,13 @@ esac
     def test_only_uncovered_settings_and_no_contents(self):
         output = self.doctor("--review", "config")
         self.assertIn("3 new, 0 pending", output)
-        self.assertIn("backup  'config:.config/new tool'", output)
-        self.assertIn("ignore  config:.config/rclone", output)
+        self.assertIn("review  'config:.config/new tool'", output)
+        self.assertIn("review  config:.config/ting", output)
         self.assertIn("config:Library/Application Support/My App", output)
         self.assertNotIn("never print this", output)
         self.assertFalse(self.state.parent.exists())
 
-    def test_application_support_is_distinct_from_an_older_xdg_backup_path(self):
+    def test_application_support_is_distinct_from_an_empty_xdg_folder(self):
         names = {"lazysql": "config.toml", "slumber": "config.yml", "vi-mongo": "keybindings.yaml"}
         for app, filename in names.items():
             (self.home / ".config" / app).mkdir()
@@ -119,19 +117,19 @@ esac
         report = self.doctor("--review", "config")
         for app in names:
             self.assertNotIn(f"config:.config/{app}", report)
-            self.assertIn(f"backup  'config:Library/Application Support/{app}'", report)
+            self.assertIn(f"review  'config:Library/Application Support/{app}'", report)
         self.assertNotIn("private fixture", report)
         self.assertFalse(self.state.exists())
 
     def test_accepted_decisions_are_local_reversible_and_never_implemented_implicitly(self):
         app = "config:Library/Application Support/My App"
         tool = "config:.config/new tool"
-        self.doctor("--remember", "backup", app)
-        self.doctor("--remember", "ignore", tool, "config:.config/rclone")
+        self.doctor("--remember", "git", app)
+        self.doctor("--remember", "ignore", tool, "config:.config/ting")
         self.doctor("--remember", "git", "brew:extra")
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.state.parent.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(json.loads(self.state.read_text())[app], "backup")
+        self.assertEqual(json.loads(self.state.read_text())[app], "git")
         self.assertIn(tool, self.doctor("--decisions"))
         output = self.doctor("--review", "config")
         self.assertIn("0 new, 1 pending", output)
@@ -141,16 +139,25 @@ esac
         self.assertIn("1 new, 1 pending", self.doctor("--review", "config"))
         with (self.bin / "chezmoi").open("a") as f:
             f.write("echo 'Library/Application Support/My App/settings.json'\n")
-        self.assertIn("1 new, 1 pending", self.doctor("--review", "config"))
-        with (self.bin / "backup-mac").open("w") as f:
-            f.write('#!/bin/sh\necho "$HOME/Library/Application Support/My App/settings.json"\n'
-                    'echo "$HOME/.config/ting/config.json"\n')
         self.assertIn("1 new, 0 pending", self.doctor("--review", "config"))
         self.assertFalse((self.home / ".cache").exists())
 
+    def test_retired_choice_returns_to_review_without_rewriting_other_decisions(self):
+        self.state.parent.mkdir(parents=True)
+        old = "config:.config/ting"
+        other = {"config:.config/new tool": "ignore", "brew:extra": "git"}
+        self.state.write_text(json.dumps({old: "backup", **other}))
+        before = self.state.read_bytes()
+        self.assertIn("review  config:.config/ting", self.doctor("--decisions"))
+        self.assertIn("review  config:.config/ting", self.doctor("--review", "config"))
+        self.doctor("--remember", "backup", old, ok=False)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.doctor("--forget", old)
+        self.assertEqual(json.loads(self.state.read_text()), other)
+
     def test_invalid_input_never_overwrites_decisions(self):
         self.doctor("--remember", "ignore", "brew:extra", "brew:unknown", ok=False)
-        self.doctor("--remember", "backup", "brew:extra", ok=False)
+        self.doctor("--remember", "unsupported", "brew:extra", ok=False)
         self.doctor("--forget", ok=False)
         self.assertFalse(self.state.exists())
         self.state.parent.mkdir(parents=True)
@@ -194,7 +201,7 @@ fi
         self.doctor("--review", ok=False)
         self.assertIn("3 new", self.doctor("--review", "config"))
         self.assertFalse(self.state.exists())
-        self.doctor("--remember", "ignore", "config:.config/rclone")
+        self.doctor("--remember", "ignore", "config:.config/ting")
 
     def test_denied_folder_reports_incomplete_review_and_preserves_other_findings(self):
         locked = self.home / "Library/Application Support/Locked"
@@ -214,39 +221,3 @@ fi
             self.assertIn("config:.config/new tool", self.doctor("--decisions"))
         finally:
             locked.chmod(0o700)
-
-    def test_backup_paths_do_not_require_restic_or_credentials(self):
-        env = dict(self.env, PATH="/usr/bin:/bin", RESTIC_PASSWORD_FILE=str(self.home / "missing"))
-        paths = subprocess.check_output([self.bin / "backup-mac", "paths"], env=env, text=True).splitlines()
-        for item in (".config/ting/micro", ".config/colab-llm/catalog.json", ".t3/userdata/statev2.sqlite",
-                     "Library/Application Support/com.pais.handy/history.db"):
-            self.assertIn(str(self.home / item), paths)
-        dictator = self.home / "Library/Application Support/AgentHarness"
-        self.assertEqual([p for p in paths if Path(p).is_relative_to(dictator)],
-                         [str(dictator / "dictation.json")])
-        self.assertFalse((self.home / ".cache").exists())
-
-    def test_dictator_rejects_replaced_file_before_running_restic(self):
-        stub = self.bin / "restic"
-        stub.write_text('#!/bin/sh\ntouch "$HOME/restic-called"\n')
-        stub.chmod(0o755)
-        pw = self.home / "fixture"
-        pw.touch()
-        env = dict(self.env, RESTIC_REPOSITORY=str(self.home / "test-repo"), RESTIC_PASSWORD_FILE=str(pw))
-        target = self.home / "Library/Application Support/AgentHarness/dictation.json"
-        target.parent.mkdir()
-        for kind in ("directory", "symlink", "linked parent"):
-            with self.subTest(kind=kind):
-                if kind == "directory":
-                    target.mkdir()
-                elif kind == "symlink":
-                    target.rmdir()
-                    target.symlink_to(target.parent / "recipes.json")
-                else:
-                    target.unlink()
-                    target.parent.rmdir()
-                    target.parent.symlink_to(self.home)
-                result = subprocess.run([self.bin / "backup-mac", "run"], env=env, text=True, capture_output=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("regular Dictator settings file", result.stderr)
-                self.assertFalse((self.home / "restic-called").exists())

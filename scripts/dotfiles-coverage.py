@@ -17,10 +17,9 @@ import tempfile
 HOME = Path.home()
 BREWFILE = Path(__file__).resolve().parents[1] / "Brewfile"
 STATE = HOME / ".local/state/dotfiles-doctor/decisions.json"
-ACTIONS = ("git", "backup", "ignore")
+ACTIONS = ("git", "ignore")
 SUPPORT = Path("Library/Application Support")
-# Login, open sessions, logs and updater state stay on the Mac. The curated
-# model catalogue lives separately in .config/colab-llm and is covered by restic.
+# Login, open sessions, logs and updater state stay on the Mac.
 COLAB_LOCAL = {"colab.log", "history", "sessions.json", "sessions.json.lock",
                "settings.json", "settings.json.lock"}
 SETTINGS = re.compile(r"(?:config|settings|settings_store|preferences|keybindings)\.(?:jsonc?|toml|ya?ml|ini|db|plist)$", re.I)
@@ -71,7 +70,6 @@ def applications(installed, declared):
 def configs(saved, errors):
     # Compare one directory at a time. Never read or copy application settings.
     git_paths = managed_paths()
-    backup_paths = {Path(p).relative_to(HOME) for p in lines(HOME / ".local/bin/backup-mac", "paths")}
     for folder in (Path(".config"), SUPPORT):
         try:
             children = list((HOME / folder).iterdir())
@@ -88,13 +86,8 @@ def configs(saved, errors):
             try:
                 if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
                     continue
-                # A decision stays pending if only the other destination covers this folder.
-                if saved.get(key) != "backup":
-                    if (child / ".git").exists() or any(p.is_relative_to(relative) for p in git_paths):
-                        continue
-                if saved.get(key) != "git":
-                    if any(p.is_relative_to(relative) and (HOME / p).exists() for p in backup_paths):
-                        continue
+                if (child / ".git").exists() or any(p.is_relative_to(relative) for p in git_paths):
+                    continue
                 if folder == SUPPORT:
                     if not any(SETTINGS.fullmatch(p.name) for p in child.iterdir()):
                         continue
@@ -105,8 +98,8 @@ def configs(saved, errors):
             except OSError as error:
                 errors.append(error)
                 continue
-            local = child.name in ("rclone", "configstore") or ".bak" in child.name
-            yield key, "ignore" if local else "backup"
+            # Unknown app settings can contain credentials. Review before choosing Git.
+            yield key, "review"
 
 
 def scan(category, saved, errors):
@@ -131,7 +124,8 @@ def decisions():
     if not STATE.exists():
         return {}
     saved = json.loads(STATE.read_text(encoding="utf-8"))
-    if not isinstance(saved, dict) or any(v not in ACTIONS for v in saved.values()):
+    # Keep retired choices readable and removable without accepting new ones.
+    if not isinstance(saved, dict) or any(v not in (*ACTIONS, "backup") for v in saved.values()):
         raise ValueError(f"invalid decisions in {STATE}")
     return saved
 
@@ -185,14 +179,12 @@ def main():
 
     saved = decisions()
     if args.decisions:
-        show(saved)
+        show({k: v if v in ACTIONS else "review" for k, v in saved.items()})
         return
     errors = []
     if args.ids:
         ids = set(args.ids)
         categories = {key.partition(":")[0] for key in ids}
-        if args.remember == "backup" and categories != {"config"}:
-            parser.error("backup applies to config: IDs only")
         known = saved if args.forget else {k for c in categories for k, _ in scan(c, saved, errors)}
         unknown = ids.difference(known)
         if unknown and errors:
@@ -200,12 +192,12 @@ def main():
         if unknown:
             parser.error(f"unknown IDs: {sorted(unknown)!r}")
         update_decisions(ids, args.remember)
-        print(f"Updated {len(ids)} local decisions. No files added to Git or backups.")
+        print(f"Updated {len(ids)} local decisions. No files added to Git.")
         return
 
     items = dict(scan(args.review or "all", saved, errors))
-    new = {k: v for k, v in items.items() if k not in saved}
-    pending = {k: saved[k] for k in items if k in saved and saved[k] != "ignore"}
+    new = {k: v for k, v in items.items() if saved.get(k) not in ACTIONS}
+    pending = {k: "git" for k in items if saved.get(k) == "git"}
     hint = "" if args.review else " (dotfiles-doctor --review)"
     print(f"  Setup review: {len(new)} new, {len(pending)} pending{hint}")
     if args.review:

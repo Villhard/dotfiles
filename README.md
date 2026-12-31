@@ -1,183 +1,83 @@
-# dotfiles
+# Настройки macOS
 
-Публичные настройки macOS под управлением [chezmoi](https://www.chezmoi.io/). У [Neovim](https://github.com/Villhard/nvim) и [Mono](https://github.com/Villhard/mono-theme) отдельные публичные репозитории. Харнесс и заметки хранятся в двух приватных репозиториях.
+Git хранит историю выбранных настроек. [chezmoi](https://www.chezmoi.io/) применяет их на Mac. [Neovim](https://github.com/Villhard/nvim) и [Mono](https://github.com/Villhard/mono-theme) можно использовать отдельно. Общие правила агентов и тексты живут в приватных репозиториях.
+
+## Изменить одну настройку
+
+Например, для Ghostty сначала проверь файл на Mac и его источник в Git.
+
+```bash
+file="$HOME/.config/ghostty/config"
+repo="$(chezmoi source-path)"
+chezmoi diff "$file"
+git -C "$repo" status --short -- dot_config/ghostty/config
+```
+
+- **Изменил файл на Mac.** Если в источнике нет своих незавершённых правок, выполни `chezmoi re-add "$file"`. Проверь `git -C "$repo" diff -- dot_config/ghostty/config` и закоммить нужное.
+- **Изменил источник.** Выполни `chezmoi apply "$file"`, затем `chezmoi verify "$file"`. Для первой установки в отсутствующий каталог добавь `--parent-dirs` к `apply`.
+- **Файл создаётся из шаблона или через `modify_`.** Найди источник через `chezmoi source-path "$file"`. Меняй в нём только управляемые поля. Целый конфиг клиента может содержать локальные пути, историю и токены.
+
+### Вернуть прошлую версию одного файла
+
+Сначала сохрани незавершённые правки и проверь, что у выбранного файла нет расхождений на Mac и в Git. Найди нужную версию и подставь её хеш вместо `COMMIT`.
+
+```bash
+repo="$(chezmoi source-path)"
+git -C "$repo" log --oneline -- dot_config/ghostty/config
+git -C "$repo" restore --source=COMMIT --worktree -- dot_config/ghostty/config
+chezmoi diff "$HOME/.config/ghostty/config"
+chezmoi apply "$HOME/.config/ghostty/config"
+chezmoi verify "$HOME/.config/ghostty/config"
+```
+
+Откат останется изменением в рабочем дереве. Его можно сохранить отдельным коммитом. Остальные файлы и установочные скрипты при адресном применении не затрагиваются.
+
+## Где что лежит
+
+| Настройка | Источник |
+|---|---|
+| Zsh, PATH, редактор и приглашение | [zshenv](dot_zshenv), [zprofile](dot_zprofile), [zshrc](private_dot_zshrc), [Powerlevel10k](dot_p10k.zsh) |
+| Git, терминал и CLI | [gitconfig](dot_gitconfig.tmpl), [dot_config/](dot_config/) |
+| Клавиатура, Dock, Finder | [macos-settings.sh](scripts/macos-settings.sh) |
+| T3 Code, Codex, Gemini, OpenCode | [T3](private_dot_t3/private_userdata/), [Codex](dot_codex/), [Gemini](dot_gemini/config/), [OpenCode](dot_config/opencode/) |
+| Программы и команды | [Brewfile](Brewfile), [локальные утилиты](private_dot_local/bin/) |
+
+Для системных настроек выполни `bash "$(chezmoi source-path)/scripts/macos-settings.sh" --check`. Флаг `--apply` записывает только отличающиеся значения. Если Finder показывает прежние настройки, дождись окончания копирования файлов и перезапусти Finder.
+
+`dotfiles-doctor` проверяет управляемые настройки, пакеты, тему, состояние Git и хуки. Для личного профиля он также проверяет права доступа к ключам и доставку правил агентам. Поиск неучтённых программ и настроек запускается только по запросу через `dotfiles-doctor --review` или `dotfiles-doctor --review config`. Он читает имена файлов и папок. Решения `--remember git` и `--remember ignore` остаются локальными. Посмотреть их можно через `--decisions`, отменить через `--forget <ID>`.
 
 ## Быстрый старт на новом Mac
 
-Открой Terminal под обычным пользователем и вставь одну строку.
+Для полной установки открой Terminal под обычным пользователем и вставь одну строку.
 
 ```bash
 (setup=$(curl -fsSL https://raw.githubusercontent.com/Villhard/dotfiles/master/scripts/setup-mac.sh) && /bin/bash -c "$setup")
 ```
 
-[Установщик](scripts/setup-mac.sh) сам подготовит [Homebrew](https://brew.sh/) и chezmoi. Подтверди системные запросы macOS и выбери профиль.
+[Установщик](scripts/setup-mac.sh) подготовит Homebrew и chezmoi. Подтверди системные запросы и выбери профиль.
 
-| Выбор | Что установится |
-|---|---|
-| `1` Личный Mac | Всё из публичного профиля, Agent Harness, расписание бэкапа и локальная копия заметок |
-| `2` Публичный Mac | Настройки, программы из [Brewfile](Brewfile), Neovim и Mono. Вход в GitHub не нужен |
+- **1. Личный Mac** добавляет Agent Harness, T3Cursor и заметки к публичному профилю. Нужен доступ к `Villhard/agent-harness` и `Villhard/notes`. Подойдёт SSH или вход в GitHub через браузер.
+- **2. Публичный Mac** устанавливает настройки, программы из Brewfile, Neovim и Mono. Вход в GitHub не требуется.
 
-Для личного профиля нужен доступ к `Villhard/agent-harness` и `Villhard/notes`. Если SSH уже работает, скрипт использует его. На чистом Mac подтверди вход в GitHub в браузере. Для доступа по HTTPS Git будет использовать [GitHub CLI](https://cli.github.com/manual/gh_auth_login). Переносить SSH-ключ заранее не нужно.
+Перед заменой отличающихся настроек Git и GitHub CLI установщик спросит подтверждение. Enter останавливает установку. Повторный запуск использует сохранённый профиль. После установки открой новую вкладку терминала и запусти `dotfiles-doctor`.
 
-Если настройки Git или GitHub CLI на Mac отличаются от версий в dotfiles, установщик спросит перед заменой. Нажми Enter, чтобы остановиться без замены. После прерывания можно повторить ту же команду. Скрипт использует сохранённый профиль.
+При переходе на личный профиль с настроенным SSH измени `personal` на `true` в разделе `[data]` через `chezmoi edit-config`, затем выполни `chezmoi apply`. Обратное переключение сохраняет уже установленные личные файлы.
 
-Когда установка завершится, открой новую вкладку Terminal. Для обычного [обновления Mac](#обновление-mac) используй `chezmoi update -R`.
+### Что требует ручной настройки
 
-### После установки
-
-При запросе Homebrew проверь полное имя стороннего пакета по Brewfile. [Доверие к формуле](https://docs.brew.sh/Taps) можно ограничить одним пакетом.
-
-Для Mac, на котором нужны только утилиты командной строки, есть [отдельный установщик](scripts/executable_setup-agent-cli.sh). Он устанавливает недостающие команды. Флаг `--upgrade` разрешает обновить формулы из его списка. При обычной установке через chezmoi этот скрипт не нужен.
-
-Для Neon в T3 нужен [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli). В новой оболочке запусти установку. Скрипт сохраняет только исполняемый файл `agy`, чтобы установщик не менял настройки оболочки и алиасы.
-
-```bash
-bash "$(chezmoi source-path)/scripts/install-agy.sh"
-agy login
-```
-
-Пакет `codex` ставит CLI. Для работы в отдельном приложении Codex установи его отдельно. Войди в нужные аккаунты и проверь раскладку, Caps Lock и разрешения macOS для приложений.
-
-Brewfile ставит через `uv` команды `colab` и `poetry`. Проверь `colab --help` и `poetry config virtualenvs.in-project` в новой оболочке. Ожидается `true`, чтобы Poetry создавал `.venv` в каталоге проекта. На Mac с уже установленными инструментами `--no-upgrade` сохраняет их версии. В Colab войди заново. Каталог моделей для `colab-llm` восстанавливается отдельно из бэкапа.
-
-В личном профиле продолжи по разделу "Восстановление на новом Mac" в `~/Documents/notes/areas/tech/dotfiles-and-backup.md`. Если путь уже был занят, открой [приватную инструкцию восстановления](https://github.com/Villhard/notes/blob/master/areas/tech/dotfiles-and-backup.md). Там описаны вход в Bitwarden, подключение существующего бэкапа и перенос данных. В обоих профилях проверь результат командой `dotfiles-doctor`.
-
-Если начинал с публичного профиля и позже настроил SSH для обоих приватных репозиториев, открой `chezmoi edit-config`, поставь `personal = true` в разделе `[data]` и выполни `chezmoi apply`.
-
-Обратное переключение на `personal = false` сохраняет ранее установленные файлы. Оно не отключает уже загруженный LaunchAgent. При обнаружении старого расписания `dotfiles-doctor` предупредит об этом без обращения к бэкапу.
-
-### T3Cursor на личном Mac
-
-При первом применении [скрипт установки](run_once_after_35-t3cursor.sh) собирает T3Cursor через `xcrun swiftc` и добавляет его в автозапуск. Утилита скрывает указатель при вводе текста в T3 Code. На новом Mac разреши `~/Applications/T3Cursor.app` мониторинг ввода в настройках конфиденциальности macOS. Выполни `t3cursor restart`, затем `t3cursor check`. Ожидаются три успешные проверки.
-
-Если приложение или задание автозапуска уже существует, скрипт оставляет его на месте. После обновления исходников пересобери вручную командой `t3cursor build && t3cursor install`. Команда `t3cursor uninstall` удаляет приложение и задание автозапуска. Исходники и команда `t3cursor` остаются под управлением chezmoi.
-
-### Ручные зависимости MCP
-
-`Brewfile` не ставит MCP-серверы, на которые ссылаются агентские конфиги. После bootstrap поставь их вручную:
-
-- **CuaDriver** - приложение `/Applications/CuaDriver.app` и симлинк `~/.local/bin/cua-driver` на `Contents/MacOS/cua-driver` (MCP-команда `cua-driver mcp`). В личном профиле проверь раздел "Локальный скилл CuaDriver" в `~/.config/skillshare/README.md`.
-- **Dictator** — приложение `/Applications/Dictator.app` (MCP-helper `Contents/Helpers/dictator mcp`).
-- **notes-search** нужен только на личном Mac. Установи `~/.local/share/notes-search` (`mcp-server.sh`, `cli.py`, `mcp_server.py`, `venv`, модели и индекс) по приватной инструкции `howto-local-notes-semantic-search`. Команду `~/.local/bin/search_notes` и подключение OpenCode создаёт chezmoi.
+- **Ключи.** После входа в Bitwarden запусти `secrets-sync`. Команда обновляет файлы в `~/.config/secrets/` с правами `0600` и убирает только ранее управляемые ключи. Для нового окружения перезапусти нужные процессы.
+- **T3Cursor.** Утилита скрывает указатель при вводе в T3 Code. Разреши мониторинг ввода для `~/Applications/T3Cursor.app`, затем выполни `t3cursor restart` и `t3cursor check`. Для пересборки служит `t3cursor build && t3cursor install`, для удаления приложения и его автозапуска — `t3cursor uninstall`.
+- **Агенты.** Для Neon запусти `bash "$(chezmoi source-path)/scripts/install-agy.sh"` и `agy login`. Есть [отдельный установщик CLI](scripts/executable_setup-agent-cli.sh) для машины, где нужны только команды. Внешние MCP для CuaDriver, Dictator и локального поиска заметок устанавливаются отдельно.
+- **Программы.** Проверь раскладку, Caps Lock, разрешения macOS и вход в аккаунты. Для Colab и Poetry проверь `colab --help` и `poetry config virtualenvs.in-project`. Ожидается `true`.
 
 ## Обновление Mac
 
-1. Проверь `chezmoi status --exclude=externals,scripts` и локальные правки в отдельных репозиториях. Запусти `dotfiles-doctor`. Сначала сохрани нужные правки в источнике.
-2. Для получения изменений из Git выполни `chezmoi update -R`. Команда обновит в том числе внешние репозитории, например Neovim и Mono. Для локальных изменений достаточно адресного применения из следующего раздела.
-3. Проверь `chezmoi status --exclude=externals,scripts`. В личном профиле запусти `~/.config/skillshare/skills/writing-for-agents/scripts/sync-harness.sh --check`.
+Для полного обновления проверь незакоммиченные правки во всех нужных репозиториях и запусти `chezmoi update -R`. Команда обновляет и [внешние репозитории](.chezmoiexternal.toml.tmpl). Личный профиль доставляет скиллы и общие правила через [Skillshare](run_after_30-skillshare-sync.sh.tmpl). При конфликте сначала сравни локальную копию с источником.
 
-**Заметки обновляются отдельно.** На личном Mac при первом применении [скрипт установки](run_once_before_15-notes.sh) клонирует `notes`, только если путь свободен. Существующую папку или ссылку он пропускает. `chezmoi update -R` не скачивает заметки. Хук Mono использует `--skip-vault`, поэтому CSS Obsidian и таблицы палитры остаются без изменений.
+[Первичная установка заметок](run_once_before_15-notes.sh) пропускает занятый путь. Заметки обновляются отдельно. Генератор Mono работает с `--skip-vault`. Плагины Zsh находятся в `~/.config/oh-my-zsh`, отдельно от `~/.oh-my-zsh`.
 
-Чтобы получить заметки вручную, проверь `git -C "$HOME/Documents/notes" status -sb`. При чистом рабочем дереве выполни `git -C "$HOME/Documents/notes" pull --ff-only`. Для новой копии в свободном каталоге используй `git clone https://github.com/Villhard/notes.git "$HOME/Documents/notes"` после входа через браузер или `git clone git@github.com:Villhard/notes.git "$HOME/Documents/notes"` при доступе по SSH.
+## Проверки перед публикацией
 
-**Плагины Zsh.** В chezmoi 2.75.1 вложенные [внешние Git-репозитории](https://www.chezmoi.io/user-guide/include-files-from-elsewhere/) вызывают ошибку `inconsistent state`. Oh My Zsh остаётся в `~/.oh-my-zsh`. Для Powerlevel10k и fzf-tab [ZSH_CUSTOM](https://github.com/ohmyzsh/ohmyzsh/wiki/Customization) указывает на `~/.config/oh-my-zsh`. Пакет `zsh-autosuggestions` ставит Homebrew. Перед обновлением проверь свои дополнения в старом `~/.oh-my-zsh/custom`. Перенеси нужные отдельно. Старый каталог сохраняется.
-
-## Как изменить настройку
-
-- Найди корень через `chezmoi source-path`, а источник конкретного файла через `chezmoi source-path <файл>`. Для обычного файла после просмотра изменений можно использовать `chezmoi re-add <файл>`. Для шаблона или `modify_` меняй только нужные поля в исходнике. Не копируй каталоги клиентов целиком.
-- Проверь `chezmoi apply --dry-run --verbose <файл>` в своём терминале. Вывод может содержать личные данные. Выполни `chezmoi apply <файл>`, затем `chezmoi verify <файл>`. Повторный предварительный просмотр должен быть пустым.
-- При установке или удалении переносимого пакета обнови [Brewfile](Brewfile). Проверь `brew bundle check --file="$(chezmoi source-path)/Brewfile" --no-upgrade`.
-
-### Настройки macOS
-
-В новых сессиях Zsh редактор по умолчанию — `nvim`. Явно заданный `EDITOR` сохраняется. Общий файл `~/.config/git/ignore` исключает `.DS_Store` в любом каталоге.
-
-[Список настроек](scripts/macos-settings.sh) используют и chezmoi, и `dotfiles-doctor`. Он охватывает клавиатуру, Dock и Finder, включая расширения файлов и строку пути. Хук `40-macos-defaults.sh` применяет изменения при обновлении списка. Если Finder ещё показывает старые значения, дождись окончания копирования файлов и перезапусти Finder. После ручной правки или обновления macOS вернуть настройки можно командой `bash "$(chezmoi source-path)/scripts/macos-settings.sh" --apply defaults`.
-
-На личном Mac при каждом `chezmoi apply` хук `41-time-machine.sh` проверяет четыре кеша — `~/.cache/uv`, `~/.npm/_cacache`, `~/.bun/install/cache` и `~/go/pkg/mod`. Он добавляет в исключения Time Machine только существующие каталоги. После пересоздания кеша достаточно снова выполнить `chezmoi apply "$HOME/41-time-machine.sh"`. Расписание и содержимое старых копий остаются прежними. Команда `dotfiles-doctor` только проверяет настройки и исключения.
-
-## Что ещё стоит перенести с Mac
-
-Обычный `dotfiles-doctor` показывает число находок в строке `Setup review`. Это подсказки для разбора. Если у части папок нет доступа, `--review config` покажет доступные результаты и пропуски. Код завершения будет ненулевым.
-
-```bash
-dotfiles-doctor --review          # все предложения и принятые, но ещё не выполненные решения
-dotfiles-doctor --review config   # один вид находок из brew, cask, app, config
-dotfiles-doctor --decisions       # все сохранённые решения, включая скрытые
-```
-
-Для каждой находки скопируй ID из вывода. Примеры с условными именами работают только для найденных ID.
-
-```bash
-dotfiles-doctor --remember git brew:example
-dotfiles-doctor --remember backup 'config:Library/Application Support/Example'
-dotfiles-doctor --remember ignore config:.config/example
-dotfiles-doctor --forget config:.config/example
-```
-
-`--remember` сохраняет выбор только на этом Mac в `~/.local/state/dotfiles-doctor/decisions.json` с правами `0600`. Можно указать несколько ID. `ignore` скрывает находку, `--forget` отменяет выбор. Для `git` и `backup` находка остаётся в `pending`, пока видна без выбранного источника. Команда ничего не устанавливает, не коммитит и не меняет состав бэкапа.
-
-Чтобы сохранить исключения при смене Mac, перенеси этот файл напрямую в тот же путь до первого разбора находок. Права на каталог — `0700`, на файл — `0600`. Проверь `dotfiles-doctor --decisions`. В файле есть названия личных приложений, поэтому он остаётся вне Git и restic.
-
-- `git` для пакета означает запись в Brewfile. Для приложения с ручной установкой сохрани инструкцию и после проверки выбери `ignore`. Бинарники и личные данные в Git не добавляй.
-- `backup` применим только к `config:`. Проверь нужные файлы отдельно. `backup-mac paths` показывает исходные пути, включая обе базы SQLite, без подключения к restic. Исключения и правила копирования заданы в [backup-mac](private_dot_local/bin/executable_backup-mac).
-
-Проверка сравнивает с Brewfile явно установленные формулы, cask и приложения верхнего уровня в `/Applications` и `~/Applications`. Для T3Cursor она проверяет наличие исходников и команды в chezmoi. Для настроек она смотрит на непустые каталоги в `~/.config` и на типичные имена файлов настроек в `~/Library/Application Support/<программа>`. Содержимое файлов не читается. Каталог с собственным Git или хотя бы одним путём в chezmoi либо бэкапе уже считается учтённым. Пустые каталоги и известные служебные файлы в `~/.config/colab-cli` пропускаются. Если там появится новый файл, проверка снова покажет папку.
-
-## Что внутри
-
-- **Shell:** `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.p10k.zsh`
-- **Git и CLI:** `~/.gitconfig`, `~/.config/git/ignore`, `ghostty`, `bat`, `eza`, `ripgrep`, `mise`, `gh/config.yml`, `cua-driver`
-- **Агентские конфиги** включают `opencode.jsonc` и частичные шаблоны `modify_` для Codex (`config.toml`) и Antigravity/Gemini (`mcp_config.json`).
-- **T3 Code.** Шаблон `settings.json` отключает резервную модель. Также применяются `keybindings.json` и две настройки из `client-settings.json`. Чат скрывает успешные вызовы инструментов и открывается на последнем сообщении пользователя.
-- **Skillshare** в личном профиле запускается через [хук chezmoi](run_after_30-skillshare-sync.sh.tmpl). Он вызывает тот же скрипт, что и при ручном обновлении. Если скиллы и правила совпадают, повторная синхронизация не запускается. При расхождениях скрипт обновляет файлы и сверяет копии. При конфликте сравни файлы вручную. Инструкция в `~/.config/skillshare/README.md`.
-- **macOS и пакеты:** курированный `Brewfile` и `macos-defaults` (хуки `run_onchange_`)
-- **Диагностика Mac** - `dotfiles-doctor` сверяет профиль, настройки, пакеты, тему, репозитории и Git-хуки. В личном профиле дополнительно проверяет секреты, доставку скиллов и правил, LaunchAgent и свежесть снимка текущего хоста.
-- **Внешние репозитории** - `Villhard/nvim`, `Villhard/mono-theme`, Oh My Zsh и плагины. В личном профиле добавляется `Villhard/agent-harness`.
-
-## Секреты и бэкап на личном Mac
-
-`secrets-sync` выгружает поля Hidden из Bitwarden в `~/.config/secrets/` с правами `0700` на каталог и `0600` на файлы. Пароль restic попадает только в `restic_password`. При удалении поля следующий запуск обновляет `env` и удаляет соответствующий файл по списку `.managed-keys.json`. Посторонние файлы он оставляет на месте.
-
-| Команда | Что делает |
-|---|---|
-| `backup-mac paths` | Показывает список источников без доступа к репозиторию |
-| `backup-mac snapshots` | Показывает доступные снимки |
-| `backup-mac check` | Проверяет репозиторий с чтением 5% данных |
-| `backup-mac postgres` | Сохраняет только выбранную базу и конфигурацию. Старые снимки остаются на месте |
-| `backup-mac run` | Создаёт зашифрованный снимок и применяет правила хранения. Вызов без аргументов делает то же самое |
-
-Перед отправкой скрипт создаёт временные копии SQLite для T3 и Handy через `VACUUM INTO` и проверяет каждую через `PRAGMA integrity_check`. Если одной базы нет или проверка не прошла, отправка не начинается. Для личного профиля установлен LaunchAgent. Расписание и восстановление описаны в личной заметке.
-
-`dotfiles-doctor` проверяет статус задания и последний снимок этого Mac отдельно по каждому включённому тегу. Завершение по сигналу, пропущенный снимок и дата из будущего дают предупреждение. Допустимый возраст снимка по умолчанию составляет 36 часов. Для другого порога укажи положительное число часов в `RESTIC_MAX_AGE_HOURS`.
-
-Из Dictator в снимок входит только `~/Library/Application Support/AgentHarness/dictation.json` с настройками диктовки и клавиш. Общий конфиг, рецепты и история остаются на старом Mac. Перед восстановлением закрой Dictator, сохрани текущий файл для отката и верни из проверенного снимка только `dictation.json` с правами `0600`. Разрешения macOS выдаются заново.
-
-### PostgreSQL в OrbStack
-
-Чтобы включить ежедневный бэкап одной базы, создай локальный файл `~/.local/state/backup-mac/postgres.json` с правами `0600` в каталоге `0700`. На другой Mac перенеси его отдельно. Пример для проекта в `~/svc/example` с сервисом Compose `database` и именованным томом `example_pg`:
-
-```json
-{
-  "project": "example",
-  "service": "database",
-  "volume": "example_pg",
-  "files": ["compose.yaml", "configure.py", "monitoring/config.yml"]
-}
-```
-
-Сначала сохраняется снимок Mac с тегом `mac-backup`. Отдельный снимок `mac-postgres` содержит `<project>/database.dump` и только перечисленные файлы. Список проверь через `backup-mac paths`. Файл `.env`, старые дампы и тома мониторинга в него не входят. Скрипт убирает запасные пароли из подстановок Compose и проверяет конфиги через gitleaks. До включения проверь их на секреты вручную.
-
-OrbStack должен работать, а контейнер базы должен существовать. Для работающей базы скрипт запускает `pg_dump` внутри контейнера. После штатной остановки он запускает копию базы в памяти без сети. При ошибке снимок Mac сохраняется, а предыдущие снимки базы остаются на месте. После устранения причины выполни `backup-mac postgres`. Команда `dotfiles-doctor` проверяет свежесть обоих снимков отдельно.
-
-Для восстановления выбери ID с тегом `mac-postgres` в `backup-mac snapshots`. Подключи тот же репозиторий restic и выполни `restic restore "$ID" --verify --target "$EMPTY_DIR"` в пустой закрытый каталог. Восстанови дамп в новую пустую базу через `pg_restore --exit-on-error --single-transaction --no-owner --no-acl -d "$NEW_DB" "$EMPTY_DIR/example/database.dump"`. Роль владельца создай заранее. Перед запуском приложения верни `.env` отдельно и задай обязательные переменные Compose.
-
-## Безопасность
-
-- Значения секретов и ключей никогда не хранятся в этом репозитории.
-- В `chezmoi` включено `add.secrets = "error"`.
-- В трёх публичных репозиториях `pre-commit` проверяет подготовленные изменения через `gitleaks`. В Neovim и Mono хук берёт [общие правила](.gitleaks.toml) из `chezmoi source-path`, если в самом репозитории нет собственного конфига.
-- Установщик пишет хуки только в каталог Git этого репозитория. При общей папке через [core.hooksPath](https://git-scm.com/docs/git-config) или симлинк проверь существующие хуки. Не меняй глобальную настройку ради одного проекта.
-- На GitHub для `dotfiles`, `nvim` и `mono-theme` включены Secret scanning и Push protection.
-- В `~/.config/nvim` после успешного `gitleaks` хук запускает `bash tests/run.sh`. Ошибка тестов блокирует коммит. Тесты проверяют рабочий каталог, включая незастейдженные изменения.
-
-## Локальные проверки перед push
-
-При изменении нескольких репозиториев сначала опубликуй зависимости, затем dotfiles. Для этого нужны Mono с флагом `--skip-vault` и личный `agent-harness` с командой `sync-harness.sh --check`.
-
-[Хук pre-push](.chezmoitemplates/dotfiles-pre-push) проверяет каждый уникальный коммит, на который будут указывать отправляемые ветки и теги. Удаление веток и тегов не запускает проверку. Ошибка останавливает push.
-
-1. `gitleaks` сканирует доступную историю отправляемого коммита по правилам из текущего `HEAD`. Если в отправляемом коммите другие правила, хук проверяет историю и по ним.
-2. Хук запускает тесты из временной копии отправляемого коммита с отдельным `HOME`. Незакоммиченные исправления не скроют ошибку в нём.
-
-Чтобы проверить текущие файлы до коммита, запусти `bash tests/run.sh` из корня dotfiles. После проверки синтаксиса Zsh параллельно выполняются четыре группы тестов с отдельными временными домашними каталогами. Тесты профилей устанавливают и повторно применяют настройки через chezmoi с локальными копиями внешних репозиториев. Системные скрипты при этом не выполняются.
+- Ключи, данные приложений и содержимое рабочих проектов остаются вне этого репозитория. В chezmoi установлено `add.secrets = "error"`.
+- В dotfiles, Neovim и Mono хук [pre-commit](.chezmoitemplates/gitleaks-pre-commit) проверяет подготовленные изменения через Gitleaks. В Neovim он также запускает тесты редактора.
+- Перед push запусти `bash tests/run.sh`. [Хук pre-push](.chezmoitemplates/dotfiles-pre-push) проверит историю и тесты каждого отправляемого коммита в отдельной временной копии. Для изменений сразу в нескольких репозиториях сначала опубликуй зависимости.

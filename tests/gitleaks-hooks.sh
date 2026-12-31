@@ -141,7 +141,7 @@ set -eu
 cd "$(dirname "$0")/.."
 test -f .gitleaks.toml
 test ! -e "$HOME/caller-home"
-test -z "${QA_PARENT:-}${XDG_CONFIG_HOME:-}${RESTIC_REPOSITORY:-}${GIT_DIR:-}"
+test -z "${QA_PARENT:-}${XDG_CONFIG_HOME:-}${GH_TOKEN:-}${GIT_DIR:-}"
 echo "fixture suite started"
 if test -f fail; then echo 'Dotfiles test failure' >&2; exit 1; fi
 TEST
@@ -166,7 +166,7 @@ touch fail
 echo "exit 1" > tests/run.sh
 mkdir -p "$tmp/redirect/tests"
 touch "$HOME/caller-home"
-CDPATH="$tmp/redirect" QA_PARENT=sentinel XDG_CONFIG_HOME="$tmp/redirect" RESTIC_REPOSITORY=sentinel \
+CDPATH="$tmp/redirect" QA_PARENT=sentinel XDG_CONFIG_HOME="$tmp/redirect" GH_TOKEN=sentinel \
   git -c core.autocrlf=true push -q origin HEAD:refs/heads/check HEAD:refs/heads/second refs/tags/qa-tag \
   >"$tmp/log" 2>&1 || { cat "$tmp/log" >&2; exit 1; }
 test "$(git ls-remote origin refs/heads/check | cut -f1)" = "$(git rev-parse HEAD)"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Health check for dotfiles, Homebrew, mono-theme, git repos, secrets, LaunchAgent, and restic backups.
+# Check managed settings. Broader inventory is opt-in via --review.
 set -euo pipefail
 
 # Inspect each repository independently of the caller's checkout.
@@ -9,9 +9,8 @@ if ! DOTFILES_SOURCE=$(chezmoi source-path) || [[ "$DOTFILES_SOURCE" != /* ]]; t
   echo "Cannot determine the chezmoi source directory." >&2
   exit 1
 fi
-COVERAGE="$DOTFILES_SOURCE/scripts/dotfiles-coverage.py"
 if [[ $# -gt 0 ]]; then
-  exec python3 "$COVERAGE" "$@"
+  exec python3 "$DOTFILES_SOURCE/scripts/dotfiles-coverage.py" "$@"
 fi
 
 issues=0
@@ -149,16 +148,12 @@ else
   sed 's/^/         /' "$chezmoi_out"
 fi
 
-mac_checks=(defaults)
-if [[ "$personal" == true ]]; then mac_checks+=(caches); fi
-for group in "${mac_checks[@]}"; do
-  if result=$(bash "$DOTFILES_SOURCE/scripts/macos-settings.sh" --check "$group" 2>&1); then
-    ok "macOS $group match"
-  else
-    warn "macOS $group differ or could not be checked"
-    printf '%s\n' "$result" | sed 's/^/         /'
-  fi
-done
+if result=$(bash "$DOTFILES_SOURCE/scripts/macos-settings.sh" --check 2>&1); then
+  ok "macOS defaults match"
+else
+  warn "macOS defaults differ or could not be checked"
+  printf '%s\n' "$result" | sed 's/^/         /'
+fi
 
 echo "=== 3. Homebrew Brewfile ==="
 BREWFILE="$DOTFILES_SOURCE/Brewfile"
@@ -173,10 +168,6 @@ if command -v brew >/dev/null 2>&1 && [[ -f "$BREWFILE" ]]; then
   fi
 else
   warn "brew or Brewfile missing"
-fi
-
-if ! python3 "$COVERAGE"; then
-  warn "Cannot compare installed applications and configuration folders with the setup"
 fi
 
 echo "=== 4. mono-theme ==="
@@ -291,171 +282,6 @@ for repo in "$DOTFILES_SOURCE" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; 
   check_hook "$repo" pre-commit "$templates/gitleaks-pre-commit"
 done
 check_hook "$DOTFILES_SOURCE" pre-push "$templates/dotfiles-pre-push"
-
-PLIST="$HOME/Library/LaunchAgents/com.willhard.restic-backup.plist"
-AGENT_TARGET="gui/$(id -u)/com.willhard.restic-backup"
-if [[ "$personal" == true ]]; then
-  echo "=== 6. LaunchAgent (com.willhard.restic-backup) ==="
-
-  if [[ ! -f "$PLIST" ]]; then
-    warn "LaunchAgent plist missing ($PLIST)"
-  elif ! command -v plutil >/dev/null 2>&1; then
-    warn "plutil not installed"
-  else
-    rc=0
-    plutil -lint "$PLIST" >/dev/null 2>&1 || rc=$?
-    if [[ "$rc" -eq 0 ]]; then
-      ok "LaunchAgent plist valid ($PLIST)"
-    else
-      warn "LaunchAgent plist invalid (plutil exit $rc: $PLIST)"
-    fi
-  fi
-
-  if ! command -v launchctl >/dev/null 2>&1; then
-    warn "launchctl not installed"
-  else
-    lc_out="$TMP_DIR/launchctl.out"
-    lc_err="$TMP_DIR/launchctl.err"
-    rc=0
-    launchctl print "$AGENT_TARGET" >"$lc_out" 2>"$lc_err" || rc=$?
-    if [[ "$rc" -ne 0 ]]; then
-      warn "LaunchAgent not loaded ($AGENT_TARGET, exit $rc)"
-    else
-      runs="$(awk -F' = ' '/^[[:space:]]*runs = / {print $2; exit}' "$lc_out")"
-      last_exit="$(awk -F' = ' '/^[[:space:]]*last exit code = / {print $2; exit}' "$lc_out")"
-      last_signal="$(awk -F' = ' '/^[[:space:]]*last terminating signal = / {print $2; exit}' "$lc_out")"
-      if [[ -n "$last_signal" && "$last_signal" != "0" ]]; then
-        warn "LaunchAgent last terminating signal = $last_signal"
-      elif [[ -n "$last_exit" && "$last_exit" != "0" && "$last_exit" != "(never exited)" ]]; then
-        warn "LaunchAgent last exit code = $last_exit"
-      elif [[ "$runs" == "0" ]]; then
-        ok "loaded (not yet executed by schedule; next at 03:30)"
-      else
-        ok "loaded (runs=${runs:-unknown}, last exit code=${last_exit:-unknown})"
-      fi
-    fi
-  fi
-
-  echo "=== 7. restic backup ==="
-  PW_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/secrets/restic_password}"
-  REPO="${RESTIC_REPOSITORY:-rclone:yandex:backups/mac-restic}"
-  MAX_AGE_HOURS="${RESTIC_MAX_AGE_HOURS:-36}"
-
-  rclone_ok=1
-  if [[ "$REPO" == rclone:yandex:* ]]; then
-    if ! command -v rclone >/dev/null 2>&1; then
-      warn "rclone not installed"
-      rclone_ok=0
-    else
-      rclone_out="$TMP_DIR/rclone.out"
-      rc=0
-      rclone listremotes >"$rclone_out" 2>/dev/null || rc=$?
-      if [[ "$rc" -ne 0 ]] || ! grep -q '^yandex:$' "$rclone_out"; then
-        warn "rclone remote 'yandex:' not configured (run: rclone config create yandex yandex)"
-        rclone_ok=0
-      fi
-    fi
-  fi
-
-  if ! command -v restic >/dev/null 2>&1; then
-    warn "restic not installed"
-  elif [[ ! -r "$PW_FILE" ]]; then
-    warn "restic password not readable ($PW_FILE)"
-  elif [[ "$rclone_ok" -eq 1 ]]; then
-    restic_out="$TMP_DIR/restic.out"
-    pg_plan="$HOME/.local/state/backup-mac/postgres.json"
-    tags=(mac-backup)
-    if [[ -e "$pg_plan" || -L "$pg_plan" ]]; then tags+=(mac-postgres); fi
-    tag_args=()
-    for tag in "${tags[@]}"; do tag_args+=(--tag "$tag"); done
-    rc=0
-    RESTIC_REPOSITORY="$REPO" RESTIC_PASSWORD_FILE="$PW_FILE" \
-      restic snapshots --json "${tag_args[@]}" --host "$(hostname)" --group-by host,tags --latest 1 \
-      >"$restic_out" 2>/dev/null || rc=$?
-    if [[ "$rc" -ne 0 ]]; then
-      # Remote errors can include private URLs and request parameters.
-      warn "restic failed (auth/network/repo error, exit $rc)"
-    else
-      parse_out="$TMP_DIR/restic-parse.out"
-      parse_err="$TMP_DIR/restic-parse.err"
-      parse_rc=0
-      python3 - "$restic_out" "$MAX_AGE_HOURS" "${tags[@]}" >"$parse_out" 2>"$parse_err" <<'PY' || parse_rc=$?
-import json
-import math
-import sys
-from datetime import datetime, timezone
-
-json_path = sys.argv[1]
-try:
-    max_age_hours = float(sys.argv[2])
-except ValueError:
-    sys.exit(3)
-if not math.isfinite(max_age_hours) or max_age_hours <= 0:
-    sys.exit(3)
-expected = sys.argv[3:]
-
-with open(json_path, "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-
-if data is None:
-    data = []
-if not isinstance(data, list):
-    print("unexpected JSON root type", file=sys.stderr)
-    sys.exit(2)
-
-latest = {}
-for item in data:
-    group_tags = (item.get("group_key") or {}).get("tags") or []
-    for snap in item.get("snapshots", [item]) or []:
-        raw = snap.get("time")
-        if not raw:
-            continue
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        for tag in snap.get("tags") or group_tags:
-            if tag not in latest or dt > latest[tag][0]:
-                latest[tag] = (dt, raw)
-
-now = datetime.now(timezone.utc)
-for tag in expected:
-    if tag not in latest:
-        print(f"{tag}\tEMPTY")
-        continue
-    dt, raw = latest[tag]
-    age = (now - dt).total_seconds() / 3600
-    if age < 0:
-        status = "FUTURE"
-    else:
-        status = "STALE" if age > max_age_hours else "OK"
-    print(f"{tag}\t{status}\t{age:.1f}\t{raw}")
-PY
-      if [[ "$parse_rc" -eq 3 ]]; then
-        warn "RESTIC_MAX_AGE_HOURS must be a positive finite number"
-      elif [[ "$parse_rc" -ne 0 ]]; then
-        err_msg=""
-        if [[ -s "$parse_err" ]]; then
-          IFS= read -r err_msg <"$parse_err"
-        fi
-        warn "failed to parse restic snapshots JSON${err_msg:+: $err_msg}"
-      else
-        while IFS=$'\t' read -r tag snap_status snap_age snap_time; do
-          case "$snap_status" in
-            EMPTY) warn "no restic snapshots found for tag '$tag'" ;;
-            FUTURE) warn "$tag snapshot is in the future ($snap_time). Check the system clock." ;;
-            STALE) warn "$tag snapshot is stale (${snap_age}h old > ${MAX_AGE_HOURS}h; last: ${snap_time})" ;;
-            OK) ok "last $tag snapshot: ${snap_time} (${snap_age}h old)" ;;
-            *) warn "unexpected restic parser status: $snap_status" ;;
-          esac
-        done <"$parse_out"
-      fi
-    fi
-  fi
-elif [[ -e "$PLIST" || -L "$PLIST" ]] || launchctl print "$AGENT_TARGET" >/dev/null 2>&1; then
-  warn "public profile: personal backup schedule still present. Review $PLIST and launchctl print $AGENT_TARGET"
-else
-  ok "public profile: skipped private backup checks"
-fi
 
 echo ""
 if [[ "$issues" -eq 0 ]]; then
