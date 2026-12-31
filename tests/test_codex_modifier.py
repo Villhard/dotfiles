@@ -26,9 +26,12 @@ class CodexModifierTest(unittest.TestCase):
             defaults = render()
             self.assertIn('conversationDetailMode = "STEPS_PROSE"', defaults)
             self.assertIn('approval_policy = "on-request"', defaults)
+            self.assertIn("model_context_window = 500000", defaults.splitlines())
             local = defaults + '\n# Local runtime\n[runtime]\nz = 1\na = 2\n'
             target.write_text(local)
             self.assertEqual(render(), local)
+            target.write_text(local.replace("model_context_window = 500000", "model_context_window = 272000"))
+            self.assertIn("model_context_window = 500000", render().splitlines())
             target.write_text(local.replace('approval_policy = "on-request"', 'approval_policy = "never"'))
             repaired = render()
             self.assertIn('approval_policy = "on-request"', repaired)
