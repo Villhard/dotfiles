@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$root"
-chezmoi execute-template --source="$root" --override-data '{"ci":false}' < "$root/run_onchange_after_45-gitleaks-hooks.sh.tmpl" > "$tmp/install"
 export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git_vars=$(git rev-parse --local-env-vars)
+for var in $git_vars; do unset "$var"; done
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+chezmoi execute-template --source="$root" < "$root/run_onchange_after_45-gitleaks-hooks.sh.tmpl" > "$tmp/install"
 repo="$HOME/.local/share/chezmoi"
 export CHEZMOI_SOURCE_DIR="$repo"
 git init -q "$repo"
@@ -16,9 +18,21 @@ cd "$repo"
 git config user.name test
 git config user.email test@example.org
 hook=.git/hooks/pre-commit
+git init -q "$tmp/other"
+GIT_DIR="$tmp/other/.git" GIT_WORK_TREE="$repo" bash "$tmp/install"
+test ! -e "$tmp/other/.git/hooks/pre-commit"
+test ! -e "$tmp/other/.git/hooks/pre-push"
+test -x "$hook"
+echo "PASS: inherited Git directory cannot redirect hook installation"
 bash "$tmp/install"
 cmp "$root/.chezmoitemplates/gitleaks-pre-commit" "$hook"
 test -x "$hook"
+ln "$hook" "$tmp/before-commit"
+ln .git/hooks/pre-push "$tmp/before-push"
+bash "$tmp/install"
+test "$hook" -ef "$tmp/before-commit"
+test .git/hooks/pre-push -ef "$tmp/before-push"
+echo "PASS: reinstallation leaves matching hooks intact"
 file=private_dot_t3/private_userdata/private_keybindings.json
 mkdir -p "$(dirname "$file")"
 cp "$root/$file" "$file"
@@ -120,30 +134,110 @@ echo "PASS: pre-push installed only in dotfiles"
 
 git init -q --bare "$tmp/remote.git"
 git remote add origin "$tmp/remote.git"
+cp "$root/.chezmoitemplates/gitleaks-pre-commit" "$hook"
 mkdir tests
 cat > tests/run.sh <<'TEST'
 set -eu
-echo ran >> "$HOME/push-runs"
+cd "$(dirname "$0")/.."
+test -f .gitleaks.toml
+test ! -e "$HOME/caller-home"
+test -z "${QA_PARENT:-}${XDG_CONFIG_HOME:-}${RESTIC_REPOSITORY:-}${GIT_DIR:-}"
+echo "fixture suite started"
 if test -f fail; then echo 'Dotfiles test failure' >&2; exit 1; fi
 TEST
 touch fail
-if git push -q origin HEAD:refs/heads/check > "$tmp/log" 2>&1; then exit 1; fi
+git add tests/run.sh fail
+git commit -qm "fixture: failing test in outgoing commit"
+broken=$(git rev-parse HEAD)
+rm fail
+if git push -q origin HEAD:refs/heads/check > "$tmp/log" 2>&1; then
+  echo "An uncommitted fix masked a broken commit" >&2
+  exit 1
+fi
 grep -q 'Dotfiles test failure' "$tmp/log"
 test -z "$(git ls-remote origin)"
-echo "PASS: failed tests block push"
+echo "PASS: unstaged fixes do not mask a broken outgoing commit"
 
-rm fail
-git push -q origin HEAD:refs/heads/check HEAD:refs/heads/second
-test "$(git ls-remote origin refs/heads/check | cut -f1)" = "$(git rev-parse HEAD)"
-test "$(wc -l < "$HOME/push-runs" | tr -d ' ')" = 2
-echo "PASS: one run for multiple refs"
-
+git add -u fail
+git commit -qm "fixture: passing tests"
+good=$(git rev-parse HEAD)
+git tag -a qa-tag -m "fixture tag"
 touch fail
-git push -q origin --delete second
-test "$(wc -l < "$HOME/push-runs" | tr -d ' ')" = 2
+echo "exit 1" > tests/run.sh
+mkdir -p "$tmp/redirect/tests"
+touch "$HOME/caller-home"
+CDPATH="$tmp/redirect" QA_PARENT=sentinel XDG_CONFIG_HOME="$tmp/redirect" RESTIC_REPOSITORY=sentinel \
+  git -c core.autocrlf=true push -q origin HEAD:refs/heads/check HEAD:refs/heads/second refs/tags/qa-tag \
+  >"$tmp/log" 2>&1 || { cat "$tmp/log" >&2; exit 1; }
+test "$(git ls-remote origin refs/heads/check | cut -f1)" = "$(git rev-parse HEAD)"
+test "$(grep -c 'fixture suite started' "$tmp/log")" = 1
+grep -q 'exit 1' tests/run.sh
+test -e fail
+echo "PASS: same commit tested once for branches and annotated tag, dirty files preserved"
+
+git push -q origin --delete second >"$tmp/log" 2>&1
+if grep -q 'fixture suite started' "$tmp/log"; then exit 1; fi
 echo "PASS: deletion-only push skips tests"
 
-cp "$root/.chezmoitemplates/gitleaks-pre-commit" "$hook"
+rm fail
+git restore tests/run.sh
+if git push -q origin "$good:refs/heads/new" "$broken:refs/heads/old" >"$tmp/log" 2>&1; then
+  echo "A different failing tip went untested" >&2
+  exit 1
+fi
+grep -q 'Dotfiles test failure' "$tmp/log"
+test -z "$(git ls-remote origin refs/heads/new refs/heads/old)"
+echo "PASS: another outgoing commit can block the whole push"
+
+# A clean tree with a prohibited value only in its ancestry. These synthetic
+# objects are confined to the throwaway repository, never a real credential.
+printf '%s.%s\n' '192.0.2' '81' > example.txt
+git add example.txt
+past=$(git commit-tree "$(git write-tree)" -p "$good" -m "fixture: prohibited value")
+tip=$(git commit-tree "$(git rev-parse "$good^{tree}")" -p "$past" -m "fixture: value removed")
+side=$(git commit-tree "$(git rev-parse "$good^{tree}")" -p "$good" -m "fixture: clean side branch")
+merged=$(git commit-tree "$(git write-tree)" -p "$good" -p "$side" -m "fixture: value added by merge")
+printf '[extend]\nuseDefault = true\n' > .gitleaks.toml
+git add .gitleaks.toml
+older=$(git commit-tree "$(git write-tree)" -p "$good" -m "fixture: old rules")
+git restore --staged --worktree .gitleaks.toml
+git rm -q -f example.txt
+if git push -q origin "$tip:refs/heads/history" >"$tmp/log" 2>&1; then
+  echo "Historical finding was not blocked" >&2
+  exit 1
+fi
+grep -qi 'leaks found' "$tmp/log"
+test -z "$(git ls-remote origin refs/heads/history)"
+if grep -q 'fixture suite started' "$tmp/log"; then exit 1; fi
+echo "PASS: history of a non-HEAD commit scanned before tests"
+
+if git push -q origin "$older:refs/heads/older" >"$tmp/log" 2>&1; then
+  echo "Older rules bypassed current restrictions" >&2
+  exit 1
+fi
+grep -qi 'leaks found' "$tmp/log"
+test -z "$(git ls-remote origin refs/heads/older)"
+echo "PASS: the current rules also apply to old branches"
+
+if git -c diff.external=false push -q origin "$merged:refs/heads/merge" >"$tmp/log" 2>&1; then
+  echo "A finding introduced by a merge went undetected" >&2
+  exit 1
+fi
+grep -qi 'leaks found' "$tmp/log"
+echo "PASS: merge-only changes scanned with native Git diffs"
+
+mv tests/run.sh tests/alternate
+ln -s alternate tests/run.sh
+git add tests/run.sh tests/alternate
+linked=$(git commit-tree "$(git write-tree)" -p "$good" -m "fixture: linked runner")
+git restore --staged --worktree tests/run.sh tests/alternate
+if git -c core.symlinks=false push -q origin "$linked:refs/heads/link" >"$tmp/log" 2>&1; then
+  echo "A symlink was accepted as the test runner" >&2
+  exit 1
+fi
+grep -q 'missing or linked tests/run.sh' "$tmp/log"
+echo "PASS: symlink checks are independent of checkout settings"
+
 echo '# foreign push hook' > "$push_hook"
 if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
 grep -q 'Refusing to overwrite' "$tmp/error"

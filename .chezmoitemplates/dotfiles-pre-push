@@ -2,12 +2,50 @@
 # managed-by: dotfiles-pre-push-hook
 set -eu
 
-# Read all ref updates before running the suite once.
-run_tests=false
-while read -r local_ref _; do
-  if [ "$local_ref" != "(delete)" ]; then run_tests=true; fi
+unset CDPATH GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_EXTERNAL_DIFF
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1
+
+# Read the whole request first. Branches and annotated tags can share a tip.
+commits=""
+while read -r local_ref oid remote_ref remote_oid; do
+  [ "$local_ref" != "(delete)" ] || continue
+  commit=$(git rev-parse --verify --end-of-options "$oid^{commit}")
+  case " $commits " in
+    *" $commit "*) continue ;;
+  esac
+  commits="$commits $commit"
 done
-if [ "$run_tests" = true ]; then
-  echo "Running dotfiles tests..."
-  exec bash tests/run.sh
-fi
+[ -n "$commits" ] || exit 0
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+git cat-file blob HEAD:.gitleaks.toml > "$tmp/current.toml"
+
+scan_history() {
+  gitleaks git --log-opts="--full-history --diff-merges=first-parent --no-color --no-ext-diff --no-textconv $commit" \
+    --config "$1" --gitleaks-ignore-path "$tmp" --redact --no-banner
+}
+
+for commit in $commits; do
+  echo "Checking dotfiles commit $commit..." >&2
+  # Keep the caller's index and checkout intact, even on a failed push.
+  tree="$tmp/$commit"
+  mkdir "$tree" "$tree.home"
+  GIT_INDEX_FILE="$tmp/index" git read-tree "$commit"
+  GIT_INDEX_FILE="$tmp/index" GIT_ATTR_SOURCE="$commit" \
+    git -c core.autocrlf=false -c core.symlinks=true checkout-index --all --prefix="$tree/"
+  for file in .gitleaks.toml tests/run.sh; do
+    if [ ! -f "$tree/$file" ] || [ -L "$tree/$file" ] || [ -L "$tree/tests" ]; then
+      echo "Push blocked: missing or linked $file in $commit." >&2
+      exit 1
+    fi
+  done
+  # Older branches must also pass the rules in the current committed checkout.
+  scan_history "$tmp/current.toml"
+  if ! cmp -s "$tmp/current.toml" "$tree/.gitleaks.toml"; then
+    scan_history "$tree/.gitleaks.toml"
+  fi
+  # Historical versions of the test runner may not isolate their own HOME.
+  (cd "$tree" && env -i HOME="$tree.home" PATH="$PATH" LC_ALL=en_US.UTF-8 \
+    GIT_ALLOW_PROTOCOL=file GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 /bin/bash ./tests/run.sh)
+done

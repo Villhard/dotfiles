@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-{{- if .ci }}
-exit 0
-{{- end }}
+# Resolve each checkout independently, even when called from another Git hook.
+# Keep configuration overrides so core.hooksPath is still checked below.
+unset CDPATH GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 can_replace() {
   [[ ! -L "$1" ]] || return 1
@@ -38,6 +38,9 @@ install_hook() (
   tmp=$(mktemp "$hook.XXXXXX")
   trap 'rm -f "$tmp"' EXIT
   cat > "$tmp"
+  if [[ -f "$hook" && "$(/usr/bin/stat -f %Lp "$hook")" == 755 ]] && cmp -s "$tmp" "$hook"; then
+    return 0
+  fi
   chmod 755 "$tmp"
   mv -f "$tmp" "$hook"
 )
