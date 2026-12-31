@@ -10,6 +10,11 @@ fi
 
 # ── oh-my-zsh ──
 export ZSH="$HOME/.oh-my-zsh"
+export ZSH_CUSTOM="$HOME/.config/oh-my-zsh"
+# Oh My Zsh runs compinit once after collecting completion directories.
+if [[ -d "$HOME/.grok/completions/zsh" ]]; then
+  fpath=("$HOME/.grok/completions/zsh" $fpath)
+fi
 # Login shells used by apps and launchd need exports, not a terminal prompt.
 ZSH_THEME=""
 if (( _zshrc_has_tty )); then
@@ -18,11 +23,12 @@ fi
 
 plugins=(
 	git
-	zsh-autosuggestions
 	fzf-tab
 )
 
-source $ZSH/oh-my-zsh.sh
+source "$ZSH/oh-my-zsh.sh"
+# Load after fzf-tab, before syntax highlighting.
+source "$HOMEBREW_PREFIX/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
 
 # ── PATH & package managers ──
 # brew shellenv, mise shims и путь LM Studio живут в ~/.zprofile: .zshrc не
@@ -378,9 +384,6 @@ export AGY_CLI_AUTO_COMPACT_OVERRIDE=75%
 
 # >>> grok installer >>>
 export PATH="$HOME/.grok/bin:$PATH"
-fpath=(~/.grok/completions/zsh $fpath)
-autoload -Uz compinit && compinit -C
-if [[ -s ~/.grok/completions/zsh/_gork ]] && (( ${+functions[compdef]} )); then autoload -Uz _gork && compdef _gork gork; fi
 # <<< grok installer <<<
 
 

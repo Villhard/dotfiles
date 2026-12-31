@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 10
     env:
       CI: "true"
-      CHEZMOI_VERSION: "2.75.0" # pin explicitly; 2.75.1 breaks nested .oh-my-zsh externals
+      CHEZMOI_VERSION: "2.75.1" # Same version as the VPS bootstrap.
       GITLEAKS_VERSION: "8.30.1"
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +46,8 @@ jobs:
           test ! -e ~/Library
           test ! -e ~/scripts
           test ! -e ~/.oh-my-zsh
+          test ! -e ~/.config/oh-my-zsh
+          test ! -e ~/.local/bin/search_notes
           test ! -e ~/Documents/notes
           test ! -e ~/.config/ghostty
           test "$(stat -c '%a' ~/.t3)" = 700
@@ -74,7 +76,8 @@ jobs:
           opts=(--source="$GITHUB_WORKSPACE" --override-data '{"personal":true}')
           ignored="$(chezmoi ignored "${opts[@]}")"
           managed="$(chezmoi managed "${opts[@]}" --include=externals)"
-          grep -Fxq 'Documents/notes' <<<"$ignored"
+          grep -Fxq '15-notes.sh' <<<"$ignored"
+          if grep -Fxq 'Documents/notes' <<<"$managed"; then exit 1; fi
           grep -Fxq '.config/skillshare' <<<"$managed"
       - name: Verify chezmoi apply is idempotent
         run: |

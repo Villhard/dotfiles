@@ -12,7 +12,7 @@ if ! command -v brew >/dev/null 2>&1; then
   exit 1
 fi
 
-BREWFILE="{{ .chezmoi.sourceDir }}/Brewfile"
+BREWFILE="$CHEZMOI_SOURCE_DIR/Brewfile"
 if ! brew bundle check --file="$BREWFILE" --no-upgrade >/dev/null 2>&1; then
   echo "Installing missing Homebrew packages from Brewfile..."
   brew bundle install --file="$BREWFILE" --no-upgrade

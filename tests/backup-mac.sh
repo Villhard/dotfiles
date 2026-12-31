@@ -39,6 +39,11 @@ printf 'name: test\n' > "$TEST_HOME/.config/ting/micro/fixture.yaml"
 printf '{"models":[]}\n' > "$TEST_HOME/.config/colab-llm/catalog.json"
 touch "$TEST_HOME/.config/ting/scratchpad.md" "$TEST_HOME/.config/ting/micro-errors.log"
 touch "$TEST_HOME/.config/colab-llm/profile" "$TEST_HOME/.config/colab-llm/model"
+DICTATOR="$TEST_HOME/Library/Application Support/AgentHarness"
+mkdir -p "$DICTATOR"
+printf '{"sounds":false}\n' > "$DICTATOR/dictation.json"
+chmod 600 "$DICTATOR/dictation.json"
+touch "$DICTATOR"/{config,recipes,memory,sessions,telegram-bot}.json
 
 snapshot_count() {
   restic snapshots --json | python3 -c "import json, sys; data = json.load(sys.stdin); print(len(data) if data else 0)"
@@ -141,6 +146,9 @@ done
 for file in ting/scratchpad.md ting/micro-errors.log colab-llm/profile colab-llm/model; do
   test ! -e "$RESTORED_CONFIG/$file" || { echo "FAIL: restored $file" >&2; exit 1; }
 done
+RESTORED_DICTATOR="$RESTORED_USERDATA/../../Library/Application Support/AgentHarness"
+cmp "$DICTATOR/dictation.json" "$RESTORED_DICTATOR/dictation.json"
+test "$(find "$RESTORED_DICTATOR" -mindepth 1 -maxdepth 1 -print)" = "$RESTORED_DICTATOR/dictation.json"
 for file in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm server-owner.sqlite server-owner.sqlite-journal \
             server-runtime.json shell-environment-cache.json secrets logs server-browser usage-scan-cache-v1.json; do
   if [[ -e "$RESTORED_USERDATA/$file" ]]; then

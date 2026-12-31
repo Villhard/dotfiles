@@ -1,0 +1,12 @@
+{{/* chezmoi:modify-template */}}
+{{- $data := dict -}}
+{{- if .chezmoi.stdin -}}
+{{-   $data = fromToml .chezmoi.stdin -}}
+{{- end -}}
+{{- $before := toToml $data -}}
+{{- $data = setValueAtPath (list "virtualenvs" "in-project") true $data -}}
+{{- if eq $before (toToml $data) -}}
+{{-   .chezmoi.stdin -}}
+{{- else -}}
+{{-   toToml $data -}}
+{{- end -}}

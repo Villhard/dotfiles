@@ -1,11 +1,10 @@
 # Curated macOS Brewfile
-# Verify drift: brew bundle check --file=~/.local/share/chezmoi/Brewfile --no-upgrade
+# Verify drift: brew bundle check --file="$(chezmoi source-path)/Brewfile" --no-upgrade
 
 # Taps
 tap "anomalyco/tap"
 tap "daipeihust/tap"
 tap "kopecmaciej/vi-mongo"
-tap "umputun/apps"
 tap "xo/xo"
 
 # Core dotfiles & security
@@ -14,6 +13,7 @@ brew "gitleaks"
 brew "bitwarden-cli"
 brew "gnupg"
 brew "just"
+brew "jq" unless File.executable?("/usr/bin/jq")
 brew "mise"
 brew "direnv"
 brew "rclone"
@@ -63,6 +63,10 @@ brew "python"
 brew "uv"
 brew "kopecmaciej/vi-mongo/vi-mongo"
 brew "xo/xo/usql"
+
+# Python CLI tools in separate uv environments
+uv "google-colab-cli"
+uv "poetry"
 
 # Networking, media & utilities
 brew "aria2"

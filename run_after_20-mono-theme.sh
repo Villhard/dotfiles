@@ -16,6 +16,6 @@ if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! python3 "$MONO_PY" --check >/dev/null 2>&1; then
-  python3 "$MONO_PY"
+if ! python3 "$MONO_PY" --skip-vault --check >/dev/null 2>&1; then
+  python3 "$MONO_PY" --skip-vault
 fi

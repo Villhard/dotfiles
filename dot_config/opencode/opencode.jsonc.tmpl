@@ -207,13 +207,13 @@
           "/Applications/Dictator.app/Contents/Helpers/dictator",
           "mcp"
         ]
-      },
+      }{{ if and .personal (not .ci) }},
       "notes": {
         "type": "local",
         "command": [
           "{{ .chezmoi.homeDir }}/.local/share/notes-search/mcp-server.sh"
         ]
-      }
+      }{{ end }}
 {{- end }}
     }
   }

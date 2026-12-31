@@ -12,15 +12,19 @@ vps-setup.sh
 {{- if not .personal }}
 30-skillshare-sync.sh
 {{- end }}
-{{- if or .ci (not .personal) }}
+{{- if or .ci (not .personal) (ne .chezmoi.os "darwin") }}
+15-notes.sh
+35-t3cursor.sh
+.local/bin/search_notes
+.local/bin/t3cursor
+Library/Application Support/T3Cursor
+Library/Application Support/T3Cursor/**
 Library/LaunchAgents/com.willhard.restic-backup.plist
 50-restic-launchagent.sh
 {{- end }}
 {{- if ne .chezmoi.os "darwin" }}
 Library
 Library/**
-.oh-my-zsh
-.oh-my-zsh/**
 .zshrc
 .zprofile
 .zshenv
@@ -32,16 +36,12 @@ Library/**
 .gemini/config/mcp_config.json
 .t3/userdata/client-settings.json
 .t3/userdata/keybindings.json
-Documents/notes
-Documents/notes/**
 .local/bin/backup-mac
 .local/bin/colab-llm
 .local/bin/colab-safety-stop
 .local/bin/dotfiles-doctor
 .local/bin/local-model
-.local/bin/search_notes
 .local/bin/secrets-sync
 10-brew-bundle.sh
 40-macos-defaults.sh
-50-restic-launchagent.sh
 {{- end }}

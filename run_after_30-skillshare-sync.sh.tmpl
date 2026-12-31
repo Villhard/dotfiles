@@ -10,9 +10,9 @@ SKILLSHARE_DIR="$HOME/.config/skillshare"
 CONFIG_FILE="$SKILLSHARE_DIR/config.yaml"
 EXAMPLE_FILE="$SKILLSHARE_DIR/config.example.yaml"
 
-if [[ ! -f "$CONFIG_FILE" && -f "$EXAMPLE_FILE" ]]; then
-  sed "s|~/|$HOME/|g" "$EXAMPLE_FILE" > "$CONFIG_FILE"
-  echo "Generated $CONFIG_FILE from config.example.yaml"
+if [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" && -f "$EXAMPLE_FILE" ]]; then
+  (set -C; umask 077; cat "$EXAMPLE_FILE" > "$CONFIG_FILE")
+  echo "Installed $CONFIG_FILE from config.example.yaml"
 fi
 
 if ! command -v skillshare >/dev/null 2>&1; then
@@ -25,5 +25,15 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
   exit 1
 fi
 
-skillshare sync -g
-skillshare sync extras -g
+# An unconditional sync creates a backup even when all copies match.
+sync="$SKILLSHARE_DIR/skills/writing-for-agents/scripts/sync-harness.sh"
+if "$sync" --check >/dev/null 2>&1; then
+  echo "Skillshare: global skills and rules already match."
+  exit 0
+fi
+if ! result=$("$sync" all 2>&1); then
+  printf '%s\n' "$result" >&2
+  echo "Check the local config.yaml targets against config.example.yaml before retrying." >&2
+  exit 1
+fi
+echo "Skillshare: global skills and rules verified."

@@ -4,6 +4,7 @@
 #   backup-mac [run]        Run backup + retention prune (default)
 #   backup-mac init         Initialize the remote restic repository
 #   backup-mac snapshots    List remote snapshots
+#   backup-mac paths        List declared paths without accessing restic
 #   backup-mac check        Verify 5% of remote backup data
 set -euo pipefail
 
@@ -56,6 +57,38 @@ stage_sqlite() {
   fi
 }
 
+T3_DB="$HOME/.t3/userdata/statev2.sqlite"
+HANDY_DB="$HOME/Library/Application Support/com.pais.handy/history.db"
+DICTATION="$HOME/Library/Application Support/AgentHarness/dictation.json"
+CANDIDATE_PATHS=(
+  "$HOME/.t3/userdata"
+  "$HOME/.codex/sessions"
+  "$HOME/.codex/archived_sessions"
+  "$HOME/.codex/memories"
+  "$HOME/.gemini/antigravity/brain"
+  "$HOME/.gemini/antigravity/conversations"
+  "$HOME/.ssh"
+  "$HOME/.gnupg"
+  "$HOME/.config/proxy.env"
+  "$HOME/.config/linearmouse/linearmouse.json"
+  "$HOME/.config/ting/config.json"
+  "$HOME/.config/ting/micro"
+  "$HOME/.config/colab-llm/catalog.json"
+  "$HOME/.config/lazysql"
+  "$HOME/.config/slumber"
+  "$HOME/.config/vi-mongo"
+  "$DICTATION"
+  "$HOME/Library/Application Support/com.pais.handy/settings_store.json"
+  "$HOME/Library/Application Support/obs-studio/basic"
+  "$HOME/Library/Application Support/Anki2"
+)
+
+# Let dotfiles-doctor inspect the declared paths without unlocking the repository.
+if [[ "$CMD" == paths ]]; then
+  printf '%s\n' "${CANDIDATE_PATHS[@]}" "$T3_DB" "$HANDY_DB"
+  exit 0
+fi
+
 require_setup
 
 case "$CMD" in
@@ -78,56 +111,34 @@ case "$CMD" in
     trap 'rm -rf -- "$STAGING_DIR"' EXIT
     ;;
   *)
-    echo "Unknown command: $CMD (expected: run | init | snapshots | check)" >&2
+    echo "Unknown command: $CMD (expected: run | init | snapshots | check | paths)" >&2
     exit 1
     ;;
 esac
 
+# Only this file is approved. A directory here would recursively include private data.
+if [[ -L "${DICTATION%/*}" || -L "$DICTATION" || ( -e "$DICTATION" && ! -f "$DICTATION" ) ]]; then
+  echo "Error: expected a regular Dictator settings file at $DICTATION" >&2
+  exit 1
+fi
+
 # Safely snapshot live SQLite databases before backup (fail fast if required DB moved/missing)
-stage_sqlite "$HOME/.t3/userdata/statev2.sqlite" "t3-statev2.sqlite" required
-stage_sqlite "$HOME/Library/Application Support/com.pais.handy/history.db" "handy-history.db" required
+stage_sqlite "$T3_DB" "t3-statev2.sqlite" required
+stage_sqlite "$HANDY_DB" "handy-history.db" required
 
-CANDIDATE_PATHS=(
-  "$STAGING_DIR"
-  "$HOME/.t3/userdata"
-  "$HOME/.codex/sessions"
-  "$HOME/.codex/archived_sessions"
-  "$HOME/.codex/memories"
-  "$HOME/.gemini/antigravity/brain"
-  "$HOME/.gemini/antigravity/conversations"
-  "$HOME/.ssh"
-  "$HOME/.gnupg"
-  "$HOME/.config/proxy.env"
-  "$HOME/.config/linearmouse/linearmouse.json"
-  "$HOME/.config/ting/config.json"
-  "$HOME/.config/ting/micro"
-  "$HOME/.config/colab-llm/catalog.json"
-  "$HOME/.config/lazysql"
-  "$HOME/.config/slumber"
-  "$HOME/.config/vi-mongo"
-  "$HOME/Library/Application Support/com.pais.handy/settings_store.json"
-  "$HOME/Library/Application Support/obs-studio/basic"
-  "$HOME/Library/Application Support/Anki2"
-)
-
-BACKUP_PATHS=()
+BACKUP_PATHS=("$STAGING_DIR")
 for p in "${CANDIDATE_PATHS[@]}"; do
   if [[ -e "$p" ]]; then
     BACKUP_PATHS+=("$p")
   fi
 done
 
-if [[ "${#BACKUP_PATHS[@]}" -eq 0 ]]; then
-  echo "Nothing to back up."
-  exit 0
-fi
-
 restic backup \
   --verbose \
   --tag mac-backup \
   --group-by host,tags \
   --exclude '.DS_Store' \
-  --exclude "$HOME/.t3/userdata/statev2.sqlite*" \
+  --exclude "$T3_DB*" \
   --exclude "$HOME/.t3/userdata/server-owner.sqlite*" \
   --exclude "$HOME/.t3/userdata/server-runtime.json" \
   --exclude "$HOME/.t3/userdata/shell-environment-cache.json" \
@@ -137,7 +148,7 @@ restic backup \
   --exclude "$HOME/.t3/userdata/server-browser" \
   --exclude "$HOME/.t3/userdata/opencode-servers" \
   --exclude "$HOME/Library/Application Support/Anki2/*/collection.media" \
-  --exclude "$HOME/Library/Application Support/com.pais.handy/history.db*" \
+  --exclude "$HANDY_DB*" \
   --exclude "$HOME/Library/Application Support/com.pais.handy/models" \
   --exclude "$HOME/Library/Application Support/com.pais.handy/recordings" \
   "${BACKUP_PATHS[@]}"

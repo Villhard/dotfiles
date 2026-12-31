@@ -13,34 +13,29 @@
   url = "{{ $proto }}Villhard/mono-theme.git"
   refreshPeriod = "0"
 
+{{- if eq .chezmoi.os "darwin" }}
+
 [".oh-my-zsh"]
   type = "git-repo"
   url = "https://github.com/ohmyzsh/ohmyzsh.git"
   refreshPeriod = "0"
 
-[".oh-my-zsh/custom/themes/powerlevel10k"]
+# A git-repo external cannot be a parent of another external. See ZSH_CUSTOM.
+[".config/oh-my-zsh/themes/powerlevel10k"]
   type = "git-repo"
   url = "https://github.com/romkatv/powerlevel10k.git"
   refreshPeriod = "0"
 
-[".oh-my-zsh/custom/plugins/fzf-tab"]
+[".config/oh-my-zsh/plugins/fzf-tab"]
   type = "git-repo"
   url = "https://github.com/Aloxaf/fzf-tab.git"
   refreshPeriod = "0"
 
-[".oh-my-zsh/custom/plugins/zsh-autosuggestions"]
-  type = "git-repo"
-  url = "https://github.com/zsh-users/zsh-autosuggestions.git"
-  refreshPeriod = "0"
+{{- end }}
 {{- if .personal }}
 
 [".config/skillshare"]
   type = "git-repo"
   url = "{{ $proto }}Villhard/agent-harness.git"
-  refreshPeriod = "0"
-
-["Documents/notes"]
-  type = "git-repo"
-  url = "{{ $proto }}Villhard/notes.git"
   refreshPeriod = "0"
 {{- end }}
