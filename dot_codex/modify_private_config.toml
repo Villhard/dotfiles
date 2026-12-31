@@ -8,7 +8,7 @@
 {{- $data = setValueAtPath "approvals_reviewer" "auto_review" $data -}}
 {{- $data = setValueAtPath "default_permissions" ":workspace" $data -}}
 {{- $data = setValueAtPath "model" "gpt-6.3-astra" $data -}}
-{{- $data = setValueAtPath "model_context_window" 500000 $data -}}
+{{- $data = unset $data "model_context_window" -}}
 {{- $data = setValueAtPath "model_reasoning_effort" "medium" $data -}}
 {{- $data = setValueAtPath "service_tier" "default" $data -}}
 {{- $data = setValueAtPath (list "desktop" "followUpQueueMode") "steer" $data -}}
