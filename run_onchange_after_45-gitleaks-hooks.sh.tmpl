@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# hook hash: {{ include ".chezmoitemplates/gitleaks-pre-commit" | sha256sum }}
-# pre-push hash: {{ include ".chezmoitemplates/dotfiles-pre-push" | sha256sum }}
 {{- if .ci }}
 exit 0
 {{- end }}
@@ -26,7 +24,12 @@ can_replace() {
 install_hook() (
   cd "$1"
   [[ "$(git rev-parse --show-toplevel 2>/dev/null)" -ef "$PWD" ]] || return 0
-  hook=$(git rev-parse --git-path "hooks/$2")
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  hook=$(git rev-parse --path-format=absolute --git-path "hooks/$2")
+  if [[ -L "$common/hooks" || "$hook" != "$common/hooks/$2" ]]; then
+    echo "Refusing to install a hook outside the repository. Check core.hooksPath and $common/hooks." >&2
+    exit 1
+  fi
   if ! can_replace "$hook" "$2"; then
     echo "Refusing to overwrite an unrelated hook in $PWD ($hook)" >&2
     exit 1
@@ -39,7 +42,7 @@ install_hook() (
   mv -f "$tmp" "$hook"
 )
 
-for repo in "$HOME/.local/share/chezmoi" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
+for repo in "$CHEZMOI_SOURCE_DIR" "$HOME/.config/nvim" "$HOME/.config/mono-theme"; do
   if [[ -d "$repo" ]]; then
     install_hook "$repo" pre-commit <<'HOOK'
 {{ include ".chezmoitemplates/gitleaks-pre-commit" -}}
@@ -47,8 +50,8 @@ HOOK
   fi
 done
 
-if [[ -d "$HOME/.local/share/chezmoi" ]]; then
-  install_hook "$HOME/.local/share/chezmoi" pre-push <<'HOOK'
+if [[ -d "$CHEZMOI_SOURCE_DIR" ]]; then
+  install_hook "$CHEZMOI_SOURCE_DIR" pre-push <<'HOOK'
 {{ include ".chezmoitemplates/dotfiles-pre-push" -}}
 HOOK
 fi

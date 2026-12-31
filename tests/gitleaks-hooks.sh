@@ -8,7 +8,9 @@ cd "$root"
 chezmoi execute-template --source="$root" --override-data '{"ci":false}' < "$root/run_onchange_after_45-gitleaks-hooks.sh.tmpl" > "$tmp/install"
 export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 repo="$HOME/.local/share/chezmoi"
+export CHEZMOI_SOURCE_DIR="$repo"
 git init -q "$repo"
 cd "$repo"
 git config user.name test
@@ -48,6 +50,7 @@ git add example
 blocked "install gitleaks" "$tmp/empty"
 mv .gitleaks.toml "$tmp/config"
 blocked 'missing .gitleaks.toml'
+mv "$tmp/config" .gitleaks.toml
 nvim="$HOME/.config/nvim"
 git init -q "$nvim"
 git init -q "$HOME/.config/mono-theme"
@@ -73,6 +76,34 @@ TEST
 )
 git -C "$HOME/.config/mono-theme" -c user.name=test -c user.email=test@example.org commit --allow-empty -qm clean
 echo "PASS: mono-theme does not require Neovim tests"
+
+for project in nvim mono-theme; do
+  (
+    cd "$HOME/.config/$project"
+    printf '%s.%s\n' '192.0.2' '81' > example.txt
+    git add example.txt
+    if .git/hooks/pre-commit >"$tmp/log" 2>&1; then exit 1; fi
+    grep -qi 'leaks found' "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
+    git rm -q -f example.txt
+    echo "PASS: dotfiles privacy rules checked in $project"
+  )
+done
+
+shared="$tmp/shared hooks"
+mkdir "$shared"
+if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$shared" bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
+grep -q 'core.hooksPath' "$tmp/error"
+test -z "$(ls -A "$shared")"
+echo "PASS: no writes to shared hooks"
+
+mv .git/hooks .git/hooks-local
+ln -s "$shared" .git/hooks
+if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
+grep -q 'core.hooksPath' "$tmp/error"
+test -z "$(ls -A "$shared")"
+unlink .git/hooks
+mv .git/hooks-local .git/hooks
+echo "PASS: no writes through a linked hooks directory"
 
 echo '# foreign hook' > "$hook"
 if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
@@ -118,3 +149,11 @@ if bash "$tmp/install" 2>"$tmp/error"; then exit 1; fi
 grep -q 'Refusing to overwrite' "$tmp/error"
 grep -qx '# foreign push hook' "$push_hook"
 echo "PASS: preserved foreign pre-push hook"
+
+export CHEZMOI_SOURCE_DIR="$HOME/alternate source"
+git init -q "$CHEZMOI_SOURCE_DIR"
+bash "$tmp/install"
+cmp "$root/.chezmoitemplates/dotfiles-pre-push" "$CHEZMOI_SOURCE_DIR/.git/hooks/pre-push"
+cmp "$root/.chezmoitemplates/gitleaks-pre-commit" "$CHEZMOI_SOURCE_DIR/.git/hooks/pre-commit"
+grep -qx '# foreign push hook' "$push_hook"
+echo "PASS: custom source leaves the default checkout alone"
