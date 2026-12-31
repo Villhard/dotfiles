@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-MASON_RUFF="$HOME/.local/share/nvim/mason/bin/ruff"
+MASON_RUFF="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/mason/bin/ruff"
 
 target_file=""
 expect_file=0
