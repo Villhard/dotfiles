@@ -88,7 +88,8 @@ python3 ~/.local/share/chezmoi/scripts/push-vps-keys.py dev@vps
 
 - **Shell:** `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.p10k.zsh`
 - **Git и CLI:** `~/.gitconfig`, `~/.config/git/ignore`, `ghostty`, `bat`, `eza`, `ripgrep`, `mise`, `gh/config.yml`, `cua-driver`
-- **Агентские конфиги:** `opencode.jsonc`, `T3 Code` (`keybindings.json` + частичный `modify_` для `settings.json`), частичные `modify_` для `Codex` (`config.toml`) и `Antigravity/Gemini` (`mcp_config.json`).
+- **Агентские конфиги** включают `opencode.jsonc` и частичные шаблоны `modify_` для Codex (`config.toml`) и Antigravity/Gemini (`mcp_config.json`).
+- **T3 Code.** Шаблон `settings.json` отключает резервную модель. На macOS также применяются `keybindings.json` и две настройки из `client-settings.json`. Чат скрывает успешные вызовы инструментов и открывается на последнем сообщении пользователя.
 - **Skillshare** при `personal = true` вне CI получает скиллы и общие правила в два шага. Их запускает [хук chezmoi](run_after_30-skillshare-sync.sh.tmpl). При ручном запуске из проекта укажи глобальную область явно. Для скиллов используй `skillshare sync -g`, для правил и справочников - `skillshare sync extras -g`. Предварительно добавь `--dry-run`, после проверь `skillshare diff -g --json`.
 - **macOS и пакеты:** курированный `Brewfile` и `macos-defaults` (хуки `run_onchange_`)
 - **Скрипты (`~/.local/bin/`):**

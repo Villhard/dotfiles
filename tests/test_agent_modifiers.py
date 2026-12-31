@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS_TEMPLATE = REPO / "dot_t3/private_userdata/modify_private_settings.json.tmpl"
+CLIENT_TEMPLATE = REPO / "dot_t3/private_userdata/modify_client-settings.json.tmpl"
 MCP_TEMPLATE = REPO / "dot_gemini/config/modify_private_mcp_config.json.tmpl"
 TEST_HOME = "/tmp/agent-modifiers-home"
 
@@ -23,10 +24,7 @@ EXPECTED_MANAGED = {
         "model": "gemini-4-neon",
         "options": [{"id": "thought_level", "value": "medium"}],
     },
-    "fallbackModelSelection": {
-        "instanceId": "codex",
-        "model": "gpt-6.2-sol",
-    },
+    "fallbackModelSelection": None,
     "textGenerationModelSelection": {
         "instanceId": "opencode",
         "model": "subq/subq-savant-latest",
@@ -219,6 +217,40 @@ class SettingsModifierTest(ModifierTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertTrue(result.stderr.strip())
+
+
+class ClientSettingsModifierTest(ModifierTestCase):
+    template = CLIENT_TEMPLATE
+    script_name = "modify_client_settings.py"
+    expected = {"toolCallVisibility": "hideSuccessful", "openThreadsAtLastUserMessage": True}
+
+    def test_empty_input_only_sets_chat_preferences(self):
+        result = self.run_modifier("")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), self.expected)
+
+    def test_preserves_other_preferences_and_is_idempotent(self):
+        local = {"language": "ru", "threadDetailsItems": {"context": True}, "chatWidth": "wide"}
+        old = dict(local, toolCallVisibility="showAll", openThreadsAtLastUserMessage=False)
+        first = self.run_modifier(json.dumps(old))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads(first.stdout), {**local, **self.expected})
+        second = self.run_modifier(first.stdout)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(second.stdout, first.stdout)
+
+    def test_matching_settings_keep_original_format(self):
+        original = json.dumps(self.expected, indent=4) + "\n"
+        result = self.run_modifier(original)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, original)
+
+    def test_invalid_input_fails_without_replacing_file(self):
+        for raw in ('{"broken":', '[]', 'null'):
+            with self.subTest(raw=raw):
+                result = self.run_modifier(raw)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
 
 
 class McpModifierTest(ModifierTestCase):
