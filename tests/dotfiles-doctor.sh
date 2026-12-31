@@ -194,6 +194,10 @@ gui/501/com.willhard.restic-backup = {
 EOF
     exit 0
     ;;
+  signaled)
+    printf 'gui/501/example = {\n\truns = 1\n\tlast terminating signal = Terminated: 15\n}\n'
+    exit 0
+    ;;
   *)
     echo "unknown launchctl mode: $mode" >&2
     exit 2
@@ -217,8 +221,12 @@ case "$mode" in
     ;;
   postgres)
     [[ " $* " == *" --tag mac-backup "* && " $* " == *" --tag mac-postgres "* ]] || exit 2
-    ts="$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')"
-    printf '[{"time":"%s","tags":["mac-backup"]},{"time":"%s","tags":["mac-postgres"]}]\n' "$ts" "${FAKE_PG_TIME:-$ts}"
+    ts="$(date -u '+%Y-%m-%dT%H:%M:%S.000000001Z')"
+    printf '[{"group_key":{"tags":["mac-backup"]},"snapshots":[{"time":"%s"}]},{"group_key":{"tags":["mac-postgres"]},"snapshots":[{"time":"%s"}]}]\n' "$ts" "${FAKE_PG_TIME:-$ts}"
+    exit 0
+    ;;
+  future)
+    printf '[{"tags":["mac-backup"],"time":"2099-12-31T12:34:56Z"}]\n'
     exit 0
     ;;
   empty)
@@ -226,7 +234,7 @@ case "$mode" in
     exit 0
     ;;
   auth_err)
-    echo "Fatal: wrong password or no key found" >&2
+    echo "Fatal: wrong password or no key found (TEST_PRIVATE_REPOSITORY_DETAIL)" >&2
     exit 1
     ;;
   *)
@@ -260,7 +268,7 @@ fail() {
 }
 
 # 1. chezmoi status error (exit 1) with empty stdout
-echo "[1/14] chezmoi status failure with empty stdout..."
+echo "[1/18] chezmoi status failure with empty stdout..."
 out="$TMP_DIR/t1.out"
 if run_doctor "$out" FAKE_CHEZMOI_RC=1; then
   cat "$out" >&2
@@ -270,7 +278,7 @@ grep -q 'chezmoi status failed' "$out" || { cat "$out" >&2; fail "scenario 1: mi
 passed=$((passed + 1))
 
 # 2. Snapshot 37h old
-echo "[2/14] stale restic snapshot (37h old)..."
+echo "[2/18] stale restic snapshot (37h old)..."
 out="$TMP_DIR/t2.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=stale; then
   cat "$out" >&2
@@ -280,7 +288,7 @@ grep -q 'stale' "$out" || { cat "$out" >&2; fail "scenario 2: missing stale warn
 passed=$((passed + 1))
 
 # 3. Empty JSON array [] from restic
-echo "[3/14] empty restic snapshot array..."
+echo "[3/18] empty restic snapshot array..."
 out="$TMP_DIR/t3.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=empty; then
   cat "$out" >&2
@@ -290,13 +298,14 @@ grep -q "no restic snapshots found for tag 'mac-backup'" "$out" || { cat "$out" 
 passed=$((passed + 1))
 
 # 4. restic auth error (exit 1) and output does NOT suggest backup-mac init
-echo "[4/14] restic auth error without suggesting backup-mac init..."
+echo "[4/18] restic auth error without suggesting backup-mac init..."
 out="$TMP_DIR/t4.out"
 if run_doctor "$out" FAKE_RESTIC_MODE=auth_err; then
   cat "$out" >&2
   fail "scenario 4: expected non-zero exit on restic auth error"
 fi
 grep -q 'restic failed' "$out" || { cat "$out" >&2; fail "scenario 4: missing restic failed warning"; }
+if grep -q 'TEST_PRIVATE_REPOSITORY_DETAIL' "$out"; then fail "raw restic error leaked into doctor output"; fi
 if grep -q 'backup-mac init' "$out"; then
   cat "$out" >&2
   fail "scenario 4: output must NOT suggest 'backup-mac init' on auth error"
@@ -304,7 +313,7 @@ fi
 passed=$((passed + 1))
 
 # 5. Unregistered LaunchAgent (launchctl print -> exit 1)
-echo "[5/14] unregistered LaunchAgent..."
+echo "[5/18] unregistered LaunchAgent..."
 out="$TMP_DIR/t5.out"
 if run_doctor "$out" FAKE_LAUNCHCTL_MODE=unloaded; then
   cat "$out" >&2
@@ -314,7 +323,7 @@ grep -q 'LaunchAgent not loaded' "$out" || { cat "$out" >&2; fail "scenario 5: m
 passed=$((passed + 1))
 
 # 6. Non-zero last exit code = 1 in LaunchAgent
-echo "[6/14] LaunchAgent non-zero last exit code..."
+echo "[6/18] LaunchAgent non-zero last exit code..."
 out="$TMP_DIR/t6.out"
 if run_doctor "$out" FAKE_LAUNCHCTL_MODE=nonzero_exit; then
   cat "$out" >&2
@@ -324,7 +333,7 @@ grep -q 'LaunchAgent last exit code = 1' "$out" || { cat "$out" >&2; fail "scena
 passed=$((passed + 1))
 
 # 7. Missing / non-executable pre-commit hook in one of the 3 public repos
-echo "[7/14] missing and non-executable pre-commit hook in public repo..."
+echo "[7/18] missing and non-executable pre-commit hook in public repo..."
 nvim_hook="$TEST_HOME/.config/nvim/$(git -C "$TEST_HOME/.config/nvim" rev-parse --git-path hooks/pre-commit)"
 chmod 644 "$nvim_hook"
 out="$TMP_DIR/t7a.out"
@@ -352,7 +361,7 @@ git -C "$TEST_HOME/.config/nvim" config --unset core.hooksPath
 passed=$((passed + 1))
 
 # 8. Completely healthy environment
-echo "[8/14] healthy environment..."
+echo "[8/18] healthy environment..."
 out="$TMP_DIR/t8.out"
 if ! run_doctor "$out"; then
   cat "$out" >&2
@@ -381,19 +390,41 @@ grep -q 'last mac-postgres snapshot' "$out" || fail "did not report PostgreSQL f
 rm "$plan"
 passed=$((passed + 1))
 
-echo "[9/14] unsynced agent rules..."
+echo "[9/18] Checking LaunchAgent stopped by a signal..."
+if run_doctor "$out" FAKE_LAUNCHCTL_MODE=signaled; then fail "missed interrupted backup"; fi
+grep -q 'LaunchAgent last terminating signal = Terminated: 15' "$out" || fail "signal not reported"
+passed=$((passed + 1))
+
+echo "[10/18] Checking future snapshot timestamp..."
+if run_doctor "$out" FAKE_RESTIC_MODE=future; then fail "a future snapshot counted as fresh"; fi
+grep -q 'mac-backup snapshot is in the future' "$out" || fail "future snapshot not reported"
+passed=$((passed + 1))
+
+echo "[11/18] Checking invalid backup age limit..."
+if run_doctor "$out" FAKE_RESTIC_MODE=stale RESTIC_MAX_AGE_HOURS=nan; then fail "invalid limit hid stale backup"; fi
+grep -q 'RESTIC_MAX_AGE_HOURS' "$out" || fail "missing age limit error"
+passed=$((passed + 1))
+
+echo "[12/18] inherited Git state points at a different checkout..."
+git init -q "$TMP_DIR/outside"
+run_doctor "$out" GIT_DIR="$TMP_DIR/outside/.git" GIT_WORK_TREE="$TMP_DIR/outside" \
+  GIT_INDEX_FILE="$TMP_DIR/outside/.git/index" || fail "external Git environment redirected repository checks"
+grep -q 'chezmoi: pre-push hook installed' "$out" || fail "did not verify the dotfiles hook"
+passed=$((passed + 1))
+
+echo "[13/18] unsynced agent rules..."
 if run_doctor "$out" FAKE_SYNCED=false; then fail "missed Skillshare drift"; fi
 grep -q 'Skillshare global sync incomplete' "$out" || fail "missing sync warning"
 passed=$((passed + 1))
 
-echo "[10/14] missing dotfiles pre-push hook..."
+echo "[14/18] missing dotfiles pre-push hook..."
 rm "$TEST_HOME/.local/share/chezmoi/.git/hooks/pre-push"
 if run_doctor "$out"; then fail "missed missing pre-push hook"; fi
 grep -q 'pre-push hook missing' "$out" || fail "missing pre-push warning"
 install_test_hooks
 passed=$((passed + 1))
 
-echo "[11/14] public profile after a personal installation..."
+echo "[15/18] public profile after a personal installation..."
 if run_doctor "$out" FAKE_PERSONAL=false FAKE_RESTIC_MODE=auth_err FAKE_LAUNCHCTL_MODE=unloaded; then
   fail "did not detect a retained backup plist"
 fi
@@ -401,7 +432,7 @@ grep -q 'public profile: personal backup' "$out" || fail "missing warning about 
 if grep -q 'restic backup ===' "$out"; then fail "public profile queried private backup storage"; fi
 passed=$((passed + 1))
 
-echo "[12/14] public profile without private repos, secrets or backup..."
+echo "[16/18] public profile without private repos, secrets or backup..."
 mv "$TEST_HOME/.config/secrets" "$TMP_DIR/secrets"
 mv "$TEST_HOME/.config/skillshare" "$TMP_DIR/skillshare"
 mv "$TEST_HOME/Documents/notes" "$TMP_DIR/notes"
@@ -412,12 +443,12 @@ run_doctor "$out" FAKE_PERSONAL=false FAKE_SYNCED=false FAKE_RESTIC_MODE=auth_er
 }
 passed=$((passed + 1))
 
-echo "[13/14] public profile with a loaded backup job but no plist..."
+echo "[17/18] public profile with a loaded backup job but no plist..."
 if run_doctor "$out" FAKE_PERSONAL=false; then fail "missed a loaded personal backup job"; fi
 grep -q 'public profile: personal backup' "$out" || fail "missing loaded job warning"
 passed=$((passed + 1))
 
-echo "[14/14] custom chezmoi source..."
+echo "[18/18] custom chezmoi source..."
 mv "$TEST_HOME/.local/share/chezmoi" "$TEST_HOME/alternate source"
 run_doctor "$out" FAKE_PERSONAL=false FAKE_LAUNCHCTL_MODE=unloaded FAKE_SOURCE="$TEST_HOME/alternate source" || {
   cat "$out" >&2
@@ -425,4 +456,5 @@ run_doctor "$out" FAKE_PERSONAL=false FAKE_LAUNCHCTL_MODE=unloaded FAKE_SOURCE="
 }
 passed=$((passed + 1))
 
-echo "PASS: all $passed/14 dotfiles-doctor tests succeeded."
+test "$passed" -eq 18
+echo "PASS: all $passed/18 dotfiles-doctor tests succeeded."

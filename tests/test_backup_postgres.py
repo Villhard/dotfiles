@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -89,6 +90,32 @@ class PostgresBackupTest(unittest.TestCase):
         self.assertIn("readonly,volume-nocopy", args[args.index("--mount") + 1])
         self.assertIn("pg_controldata", pg.COLD_DUMP)
         self.assertIn("pg_ctl -D /tmp/cluster", pg.COLD_DUMP)
+
+    def test_failed_checks_never_start_copying_a_stopped_database(self):
+        # The real container invokes /bin/sh -euc. A test or a pipeline can
+        # otherwise hide a failed command substitution from errexit.
+        tools = self.home / "bin"
+        tools.mkdir()
+        (tools / "grep").symlink_to(shutil.which("grep"))
+        for name, body in {
+            "pg_controldata": 'echo "Database cluster state: shut down"\n[ "$FAIL" != control ]',
+            "find": '[ "$FAIL" != find ]',
+            "cp": 'echo unexpected > copied; exit 42',
+        }.items():
+            path = tools / name
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o755)
+        for step in ("control", "find", "none"):
+            with self.subTest(step=step):
+                marker = self.home / "copied"
+                marker.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["/bin/sh", "-euc", pg.COLD_DUMP, "dump", "owner", "app"],
+                    env={"PGDATA": str(self.base), "PATH": str(tools), "FAIL": step}, cwd=self.home,
+                    capture_output=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 42 if step == "none" else 1)
+                self.assertEqual(marker.exists(), step == "none")
 
     def test_refuse_ambiguous_busy_or_changing_source(self):
         for answers in (("",), ("one\ntwo",), ("id", self.state("paused")),

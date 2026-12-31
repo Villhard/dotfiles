@@ -28,8 +28,10 @@ INSPECT = """{{.Image}}
 # Only the disposable copy can be started. The real volume is mounted read-only.
 COLD_DUMP = """
 test ! -e "$PGDATA/postmaster.pid"
-LC_ALL=C pg_controldata "$PGDATA" | grep -Eq '^Database cluster state: +shut down$'
-test -z "$(find "$PGDATA" -type l -print -quit)"
+control=$(LC_ALL=C pg_controldata "$PGDATA")
+printf '%s\\n' "$control" | grep -Eq '^Database cluster state: +shut down$'
+link=$(find "$PGDATA" -type l -print -quit)
+test -z "$link"
 cp -a "$PGDATA" /tmp/cluster
 pg_ctl -D /tmp/cluster -l /tmp/start.log -w start \\
   -o "-c data_directory=/tmp/cluster -c listen_addresses='' -k /tmp -c archive_mode=off" >/dev/null
