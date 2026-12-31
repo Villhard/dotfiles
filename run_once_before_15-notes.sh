@@ -7,4 +7,6 @@ vault="$HOME/Documents/notes"
 if [ -e "$vault" ] || [ -L "$vault" ]; then
   exit 0
 fi
-git clone -- git@github.com:Villhard/notes.git "$vault"
+prefix=git@github.com:
+if [ "${DOTFILES_GITHUB_HTTPS:-}" = true ]; then prefix=https://github.com/; fi
+git clone -- "${prefix}Villhard/notes.git" "$vault"

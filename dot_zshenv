@@ -42,4 +42,6 @@ export EDITOR="${EDITOR:-nvim}"
 export BSK_AUTO_UPDATE=off
 
 # Local secrets synced from Bitwarden via `secrets-sync` (0600, never committed to git)
-[[ -f "$HOME/.config/secrets/env" ]] && source "$HOME/.config/secrets/env"
+if [[ -f "$HOME/.config/secrets/env" ]]; then
+  source "$HOME/.config/secrets/env"
+fi

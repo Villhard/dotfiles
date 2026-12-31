@@ -3,7 +3,7 @@ set -euo pipefail
 
 # plist hash: {{ include "Library/LaunchAgents/com.willhard.restic-backup.plist.tmpl" | sha256sum }}
 
-{{- if or .ci (not .personal) }}
+{{- if not .personal }}
 exit 0
 {{- end }}
 

@@ -2,11 +2,6 @@
 # Brewfile hash: {{ include "Brewfile" | sha256sum }}
 set -euo pipefail
 
-{{- if .ci }}
-echo "CI mode: skipping brew bundle."
-exit 0
-{{- end }}
-
 if ! command -v brew >/dev/null 2>&1; then
   echo "Homebrew not found; cannot install packages from Brewfile." >&2
   exit 1

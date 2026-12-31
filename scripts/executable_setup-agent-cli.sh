@@ -15,6 +15,11 @@ for arg in "$@"; do
   esac
 done
 
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "This installer requires macOS." >&2
+  exit 1
+fi
+
 if ! command -v brew >/dev/null 2>&1; then
   echo "Homebrew required. See https://brew.sh" >&2
   exit 1

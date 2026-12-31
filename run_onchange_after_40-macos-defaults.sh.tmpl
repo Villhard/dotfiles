@@ -2,11 +2,6 @@
 # Settings hash: {{ include "scripts/macos-settings.sh" | sha256sum }}
 set -euo pipefail
 
-{{- if .ci }}
-echo "CI mode: skipping macOS defaults."
-exit 0
-{{- end }}
-
 if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 0
 fi

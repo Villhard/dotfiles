@@ -1,5 +1,5 @@
 {{- $proto := "https://github.com/" -}}
-{{- if and .personal (eq .chezmoi.os "darwin") -}}
+{{- if and .personal (not (get . "githubHTTPS")) -}}
 {{-   $proto = "git@github.com:" -}}
 {{- end -}}
 
@@ -12,8 +12,6 @@
   type = "git-repo"
   url = "{{ $proto }}Villhard/mono-theme.git"
   refreshPeriod = "0"
-
-{{- if eq .chezmoi.os "darwin" }}
 
 [".oh-my-zsh"]
   type = "git-repo"
@@ -31,7 +29,6 @@
   url = "https://github.com/Aloxaf/fzf-tab.git"
   refreshPeriod = "0"
 
-{{- end }}
 {{- if .personal }}
 
 [".config/skillshare"]

@@ -2,6 +2,7 @@
 
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,16 +19,14 @@ class ProfileTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        base = Path(temp.name)
+        base = Path(temp.name).resolve()
         self.home = base / "home"
         self.home.mkdir()
         self.vault = self.home / "Documents/notes"
         self.source = base / "dotfiles"
         self.notes = base / "notes"
-        self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_GLOBAL=str(base / "gitconfig"),
+        self.env = dict(PATH=os.environ["PATH"], HOME=str(self.home), GIT_CONFIG_GLOBAL=str(base / "gitconfig"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
-        for name in ("CI", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
-            self.env.pop(name, None)
         self.cmd("git", "config", "--global", "user.name", "Test")
         self.cmd("git", "config", "--global", "user.email", "test@example.com")
         for folder, url in ((self.source, "https://github.com/Villhard/dotfiles.git"),
@@ -38,11 +37,6 @@ class ProfileTest(unittest.TestCase):
         self.commit(self.notes)
         for name in (".chezmoi.toml.tmpl", ".chezmoiignore.tmpl", BOOTSTRAP, "run_after_20-mono-theme.sh"):
             shutil.copy(ROOT / name, self.source)
-        # Refuse both reading and writing the vault when chezmoi invokes Mono.
-        mono = self.home / ".config/mono-theme/mono.py"
-        mono.parent.mkdir(parents=True)
-        mono.write_text("import sys\nassert '--skip-vault' in sys.argv\n"
-                        "sys.exit(1 if '--check' in sys.argv else 0)\n")
 
     def cmd(self, *args):
         result = subprocess.run(args, cwd=self.home, env=self.env, text=True, capture_output=True)
@@ -53,40 +47,163 @@ class ProfileTest(unittest.TestCase):
         self.cmd("git", "-C", repo, "add", "-f", "-A")
         self.cmd("git", "-C", repo, "commit", "-qm", "test")
 
-    def chezmoi(self, command, *args, os_name="darwin", personal=True, ci=False):
-        data = {"chezmoi": {"os": os_name}, "personal": personal, "ci": ci}
-        return self.cmd("chezmoi", command, "--no-tty", "--override-data", json.dumps(data), *args)
+    def chezmoi(self, command, *args, personal=True):
+        return self.cmd("chezmoi", command, "--no-tty", "--override-data", json.dumps({"personal": personal}), *args)
 
-    def install(self):
+    def install(self, personal=True):
+        # Refuse both reading and writing the vault when chezmoi invokes Mono.
+        mono = self.home / ".config/mono-theme/mono.py"
+        mono.parent.mkdir(parents=True)
+        mono.write_text("import sys\nassert '--skip-vault' in sys.argv\n"
+                        "sys.exit(1 if '--check' in sys.argv else 0)\n")
         self.commit(self.source)
-        self.chezmoi("init", "--apply", "--promptBool",
-                     "Clone personal private repos (agent-harness, notes)=true", "Villhard/dotfiles")
+        self.cmd("chezmoi", "init", "--no-tty", "--apply", "--promptBool",
+                 f"Clone personal private repos (agent-harness, notes)={str(personal).lower()}", "Villhard/dotfiles")
 
-    def test_only_personal_mac_bootstraps_and_never_uses_an_external(self):
-        for system, personal, ci in (("darwin", True, False), ("darwin", False, False),
-                                     ("darwin", True, True), ("linux", True, False)):
-            profile = dict(os_name=system, personal=personal, ci=ci)
-            scripts = self.chezmoi("managed", "--include=scripts", "--source", ROOT, **profile)
-            self.assertEqual("15-notes.sh" in scripts, system == "darwin" and personal and not ci)
-            self.assertEqual("41-time-machine.sh" in scripts, system == "darwin" and personal and not ci)
-            self.assertEqual("40-macos-defaults.sh" in scripts, system == "darwin")
-            externals = self.chezmoi("managed", "--include=externals", "--source", ROOT, **profile)
-            self.assertNotIn("Documents/notes", externals)
-            self.assertIn(".config/mono-theme", externals)
+    def test_public_install_skips_private_hooks_on_reapply(self):
+        shutil.copy(ROOT / "run_after_30-skillshare-sync.sh.tmpl", self.source)
+        self.install(personal=False)
+        self.cmd("chezmoi", "apply", "--no-tty")
+        self.assertFalse(self.vault.exists())
+        self.assertFalse((self.home / ".config/skillshare").exists())
+
+    def check_full_profile(self, personal):
+        # Render the whole source into a disposable HOME. No packages, launchd or
+        # defaults here. Every external must resolve to a local test repository.
+        shutil.copytree(ROOT, self.source, dirs_exist_ok=True, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", ".harness", ".DS_Store", "__pycache__"))
+        prefix = "git@github.com:" if personal else "https://github.com/"
+        repos = {
+            ".config/nvim": prefix + "Villhard/nvim.git",
+            ".config/mono-theme": prefix + "Villhard/mono-theme.git",
+            ".oh-my-zsh": "https://github.com/ohmyzsh/ohmyzsh.git",
+            ".config/oh-my-zsh/plugins/fzf-tab": "https://github.com/Aloxaf/fzf-tab.git",
+            ".config/oh-my-zsh/themes/powerlevel10k": "https://github.com/romkatv/powerlevel10k.git",
+        }
+        if personal:
+            repos[".config/skillshare"] = prefix + "Villhard/agent-harness.git"
+        for url in repos.values():
+            self.cmd("git", "config", "--global", "--add", f"url.{self.notes.as_uri()}.insteadOf", url)
+
+        opts = ["--source", self.source, "--no-tty", "--use-builtin-git=false", "--exclude=scripts"]
+        self.cmd("chezmoi", "init", "--apply", *opts, "--promptBool",
+                 f"Clone personal private repos (agent-harness, notes)={str(personal).lower()}")
+        for folder in repos:
+            self.assertTrue((self.home / folder / ".git").is_dir(), folder)
+        self.assertEqual((self.home / ".config/skillshare").exists(), personal)
+        self.assertFalse(self.vault.exists())
+        gitconfig = self.home / ".gitconfig"
+        self.assertTrue(gitconfig.is_file(), "Missing managed .gitconfig")
+        keys = self.cmd("git", "config", "--file", gitconfig, "--list", "--name-only")
+        for key in ("user.name", "user.email", "init.defaultbranch", "core.editor"):
+            self.assertIn(key, keys)
+        self.assertEqual((self.home / ".t3").stat().st_mode & 0o777, 0o700)
+        settings = json.loads((self.home / ".t3/userdata/settings.json").read_text())
+        self.assertIsNone(settings["fallbackModelSelection"])
+        mcp = json.loads((self.home / ".gemini/config/mcp_config.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["cua-driver"]["command"], str(self.home / ".local/bin/cua-driver"))
+        cursor = self.home / ".local/bin/t3cursor"
+        agent = self.home / "Library/LaunchAgents/com.willhard.restic-backup.plist"
+        self.assertEqual(cursor.is_symlink(), personal)
+        self.assertEqual(agent.exists(), personal)
+        if personal:
+            self.assertTrue(os.access(cursor, os.X_OK))
+            self.assertEqual(plistlib.loads(agent.read_bytes())["ProgramArguments"],
+                             [str(self.home / ".local/bin/backup-mac"), "run"])
+        for script in self.source.glob("run_*.sh.tmpl"):
+            lines = self.cmd("chezmoi", "execute-template", "--source", self.source, "--file", script)
+            subprocess.run(["/bin/bash", "-n"], input="\n".join(lines), text=True, env=self.env, check=True)
+        self.cmd("chezmoi", "apply", *opts)
+        self.assertEqual(self.cmd("chezmoi", "status", "--source", self.source, "--exclude=externals,scripts"), [])
+
+    def test_full_personal_profile_is_repeatable(self):
+        self.check_full_profile(True)
+        # A profile change should stop managing personal files without deleting
+        # existing local data. The notes integration follows the active profile.
+        config = self.home / ".config/chezmoi/chezmoi.toml"
+        previous = config.read_text()
+        harness = self.home / ".config/skillshare/home.md"
+        harness.write_text("local edits")
+        for personal in (False, True):
+            with self.subTest(personal=personal):
+                config.write_text(previous if personal else previous.replace("personal = true", "personal = false"))
+                self.cmd("chezmoi", "apply", "--no-tty", "--source", self.source, "--exclude=externals,scripts")
+                lines = (self.home / ".config/opencode/opencode.jsonc").read_text().splitlines()
+                data = json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
+                self.assertEqual("notes" in data["mcp"]["servers"], personal)
+                self.assertEqual(harness.read_text(), "local edits")
+                self.assertTrue((self.home / "Library/LaunchAgents/com.willhard.restic-backup.plist").is_file())
+
+    def test_full_public_profile_is_repeatable(self):
+        self.check_full_profile(False)
+
+    def test_rejects_non_mac_before_prompting_or_writing_config(self):
+        # init renders the config before --override-data takes effect.
+        template = self.source / ".chezmoi.toml.tmpl"
+        template.write_text('{{- $_ := set .chezmoi "os" "linux" -}}\n' + template.read_text())
+        config = self.home / ".config/chezmoi/chezmoi.toml"
+        for args in ([], ["--apply"]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["chezmoi", "init", "--no-tty", "--source", self.source, *args],
+                    cwd=self.home, env=self.env, text=True, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("These dotfiles require macOS.", result.stderr)
+                self.assertFalse(config.exists())
+
+    def test_rejects_non_mac_before_applying_files(self):
+        (self.source / "dot_example").write_text("would be installed")
+        result = subprocess.run(
+            ["chezmoi", "apply", "--no-tty", "--source", self.source, "--override-data",
+             json.dumps({"chezmoi": {"os": "linux"}, "personal": True})],
+            cwd=self.home, env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("These dotfiles require macOS.", result.stderr)
+        self.assertFalse((self.home / ".example").exists())
+        self.assertFalse(self.vault.exists())
+
+    def test_personal_scripts_and_repositories(self):
+        for personal in (True, False):
+            with self.subTest(personal=personal):
+                scripts = self.chezmoi("managed", "--include=scripts", "--source", ROOT, personal=personal)
+                for name in ("15-notes.sh", "30-skillshare-sync.sh", "35-t3cursor.sh",
+                             "41-time-machine.sh", "50-restic-launchagent.sh"):
+                    self.assertEqual(name in scripts, personal, name)
+                for name in ("10-brew-bundle.sh", "40-macos-defaults.sh", "45-gitleaks-hooks.sh"):
+                    self.assertIn(name, scripts)
+                externals = self.chezmoi("managed", "--include=externals", "--source", ROOT, personal=personal)
+                self.assertNotIn("Documents/notes", externals)
+                self.assertEqual(".config/skillshare" in externals, personal)
+                self.assertIn(".config/mono-theme", externals)
 
     def test_notes_search_only_on_personal_mac(self):
-        for system, personal, ci in (("darwin", True, False), ("darwin", False, False),
-                                     ("darwin", True, True), ("linux", True, False)):
-            expected = system == "darwin" and personal and not ci
-            profile = dict(os_name=system, personal=personal, ci=ci)
-            files = self.chezmoi("managed", "--include=files", "--source", ROOT, **profile)
-            self.assertEqual(".local/bin/search_notes" in files, expected)
-            config = self.home / ".config/opencode/opencode.jsonc"
-            rendered = self.chezmoi("cat", "--source", ROOT, config, **profile)
-            data = json.loads("\n".join(line for line in rendered if not line.lstrip().startswith("//")))
-            servers = data["mcp"]["servers"]
-            self.assertEqual("notes" in servers, expected)
-            self.assertEqual("cua-driver" in servers, system == "darwin")
+        for personal in (True, False):
+            with self.subTest(personal=personal):
+                files = self.chezmoi("managed", "--include=files", "--source", ROOT, personal=personal)
+                self.assertEqual(".local/bin/search_notes" in files, personal)
+                self.assertEqual("Library/LaunchAgents/com.willhard.restic-backup.plist" in files, personal)
+                config = self.home / ".config/opencode/opencode.jsonc"
+                rendered = self.chezmoi("cat", "--source", ROOT, config, personal=personal)
+                data = json.loads("\n".join(line for line in rendered if not line.lstrip().startswith("//")))
+                servers = data["mcp"]["servers"]
+                self.assertEqual("notes" in servers, personal)
+                self.assertIn("cua-driver", servers)
+                self.assertIn("dictator", servers)
+                self.assertIn("colab", data["providers"])
+
+    def test_zshenv_without_optional_secrets_succeeds_in_strict_shells(self):
+        shutil.copy(ROOT / "dot_zshenv", self.home / ".zshenv")
+        command = ["/bin/zsh", "-fec", 'source "$HOME/.zshenv"; print -r -- "${QA_VALUE-empty}"']
+        self.assertEqual(self.cmd(*command), ["empty"])
+        optional = self.home / ".config/secrets/env"
+        optional.parent.mkdir(parents=True)
+        optional.write_text("export QA_VALUE=fixture\n")
+        self.assertEqual(self.cmd(*command), ["fixture"])
+        optional.write_text("return 7\n")
+        result = subprocess.run(command, cwd=self.home, env=self.env, capture_output=True)
+        self.assertEqual(result.returncode, 7)
 
     def test_shell_editor_default_and_global_finder_ignore(self):
         (self.home / ".config/git").mkdir(parents=True)
@@ -101,16 +218,94 @@ class ProfileTest(unittest.TestCase):
                                   ".DS_Store", "nested/.DS_Store", ".DS_Store.txt", ".harness/example"),
                          [".DS_Store", "nested/.DS_Store", ".harness/example"])
 
+    def prepare_browser_setup(self):
+        # Keep redirects outside the managed ~/.gitconfig. Only file:// is allowed.
+        for item in (".chezmoiexternal.toml.tmpl", "dot_gitconfig.tmpl", "dot_config/gh/private_config.yml"):
+            (self.source / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / item, self.source / item)
+        self.commit(self.source)
+        rewrite = f"url.{self.notes.as_uri()}.insteadOf"
+        self.cmd("git", "config", "--global", "--unset-all", rewrite)
+        for repo in ("Villhard/nvim", "Villhard/mono-theme", "ohmyzsh/ohmyzsh",
+                     "romkatv/powerlevel10k", "Aloxaf/fzf-tab"):
+            self.cmd("git", "config", "--global", "--add", rewrite, f"https://github.com/{repo}.git")
+        self.env["GIT_CONFIG_SYSTEM"] = self.env.pop("GIT_CONFIG_GLOBAL")
+        self.env.pop("GIT_CONFIG_NOSYSTEM")
+        self.env["REWRITE"] = rewrite
+
+        # The private remotes become reachable only after the simulated login.
+        tools = self.home / "bin"
+        tools.mkdir()
+        self.env["TEST_CHEZMOI"] = shutil.which("chezmoi")
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        for name, body in {
+            # Use real chezmoi, but read any confirmation from this test's input.
+            "chezmoi": 'exec "$TEST_CHEZMOI" --no-tty "$@"',
+            "brew": 'test "$1" = shellenv',
+            "curl": "exit 91",
+            "mise": 'test "$PWD" = "$HOME" && test "$1" = install',
+            "gh": """case "$*" in
+    "auth status"*) test -f "$HOME/logins" ;;
+    "auth login "*--web*)
+        test -f "$HOME/.config/gh/config.yml"
+        git config --get-urlmatch credential.helper https://github.com | grep -q 'gh auth git-credential'
+        for repo in agent-harness notes; do
+            git config --file "$GIT_CONFIG_SYSTEM" --add "$REWRITE" "https://github.com/Villhard/$repo.git"
+        done
+        echo login >> "$HOME/logins" ;;
+    *) exit 92 ;;
+esac""",
+        }.items():
+            tool = tools / name
+            tool.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+            tool.chmod(0o755)
+
+    def run_mac_setup(self, answers, *, success=True):
+        result = subprocess.run(["/bin/bash", ROOT / "scripts/setup-mac.sh"], input=answers,
+                                cwd=self.home, env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
+        return result
+
+    def test_setup_mac_browser_login_persists_through_apply_and_update(self):
+        self.prepare_browser_setup()
+        for choice in ("1\n", ""):
+            self.run_mac_setup(choice)
+            self.assertEqual((self.home / "logins").read_text(), "login\n")
+            self.assertEqual((self.vault / "home.md").read_text(), "initial")
+        self.cmd("chezmoi", "update", "-R", "--no-tty")
+        for folder, slug in ((self.vault, "notes"), (self.home / ".config/skillshare", "agent-harness")):
+            self.assertEqual(self.cmd("git", "-C", folder, "config", "--get", "remote.origin.url"),
+                             [f"https://github.com/Villhard/{slug}.git"])
+        self.assertEqual(self.cmd("git", "config", "--get-urlmatch", "credential.helper", "https://github.com"),
+                         ["!gh auth git-credential"])
+
+    def test_setup_mac_asks_before_replacing_existing_git_and_gh_files(self):
+        self.prepare_browser_setup()
+        configs = {
+            self.home / ".gitconfig": "[user]\n    name = Local name\n",
+            self.home / ".config/gh/config.yml": "editor: vim\n",
+        }
+        for item, content in configs.items():
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text(content)
+        for choice, target in (("1\nn\n", ".gitconfig"), ("y\n\n", ".config/gh/config.yml")):
+            result = self.run_mac_setup(choice, success=False)
+            self.assertIn(f"~/{target}", result.stderr)
+            self.assertFalse((self.home / "logins").exists())
+            for item, content in configs.items():
+                self.assertEqual(item.read_text(), content)
+        self.run_mac_setup("y\ny\n")
+        self.assertEqual((self.vault / "home.md").read_text(), "initial")
+
     def test_t3cursor_only_on_personal_mac_and_poetry_only_on_mac(self):
         cursor = {".local/bin/t3cursor", "35-t3cursor.sh", "Library/Application Support/T3Cursor/manage.sh",
                   "Library/Application Support/T3Cursor/T3Cursor.swift"}
-        for system, personal, ci in (("darwin", True, False), ("darwin", False, False),
-                                     ("darwin", True, True), ("linux", True, False)):
-            with self.subTest(system=system, personal=personal, ci=ci):
+        for personal in (True, False):
+            with self.subTest(personal=personal):
                 managed = set(self.chezmoi("managed", "--include=files,symlinks,scripts", "--source", ROOT,
-                                           os_name=system, personal=personal, ci=ci))
-                self.assertEqual(cursor & managed, cursor if system == "darwin" and personal and not ci else set())
-                self.assertEqual("Library/Application Support/pypoetry/config.toml" in managed, system == "darwin")
+                                           personal=personal))
+                self.assertEqual(cursor & managed, cursor if personal else set())
+                self.assertIn("Library/Application Support/pypoetry/config.toml", managed)
 
     def test_poetry_changes_only_the_project_environment_preference(self):
         config = self.home / "Library/Application Support/pypoetry/config.toml"
@@ -147,14 +342,14 @@ class ProfileTest(unittest.TestCase):
             target.unlink()
 
     def test_external_repositories_never_contain_each_other(self):
-        for system in ("darwin", "linux"):
-            paths = self.chezmoi("managed", "--include=externals", "--source", ROOT, os_name=system)
+        for personal in (True, False):
+            paths = self.chezmoi("managed", "--include=externals", "--source", ROOT, personal=personal)
             repos = {Path(p) for p in paths}
             for repo in repos:
                 self.assertTrue(repos.isdisjoint(repo.parents), f"nested git-repo: {repo}")
             for item in (".oh-my-zsh", ".config/oh-my-zsh/plugins/fzf-tab",
                          ".config/oh-my-zsh/themes/powerlevel10k"):
-                self.assertEqual(Path(item) in repos, system == "darwin")
+                self.assertIn(Path(item), repos)
             self.assertFalse(any(repo.name == "zsh-autosuggestions" for repo in repos))
 
     def test_install_once_update_only_settings(self):

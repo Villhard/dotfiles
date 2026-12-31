@@ -19,7 +19,7 @@
 
 [pull]
 	ff = only
-{{- if ne .chezmoi.os "darwin" }}
+{{- if and .personal (get . "githubHTTPS") }}
 
 [credential "https://github.com"]
 	helper =

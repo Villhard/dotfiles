@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "This installer requires macOS." >&2
+  exit 1
+fi
+
 bin="$HOME/.local/bin"
 if existing=$(type -P agy) && [[ -f "$existing" && -x "$existing" ]]; then exit 0; fi
 if [[ -f "$bin/agy" && -x "$bin/agy" ]]; then exit 0; fi
@@ -9,8 +14,7 @@ if [[ -e "$bin/agy" || -L "$bin/agy" ]]; then
   exit 1
 fi
 
-# The upstream installer removes user aliases from shell profiles. Both our
-# shells already set PATH. Keep only the executable from its temporary home.
+# Keep only the executable. The upstream installer edits shell profiles.
 mkdir -p "$bin"
 work=$(mktemp -d "$bin/.agy.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT

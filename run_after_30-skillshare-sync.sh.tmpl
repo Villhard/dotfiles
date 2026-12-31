@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-{{- if or .ci (not .personal) }}
-echo "Skipping skillshare sync (CI or non-personal)."
+{{- if not .personal }}
+echo "Skipping skillshare sync for the public profile."
 exit 0
 {{- end }}
 
@@ -16,7 +16,7 @@ if [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" && -f "$EXAMPLE_FILE" ]]; then
 fi
 
 if ! command -v skillshare >/dev/null 2>&1; then
-  echo "skillshare not found; install it from Brewfile or vps-setup.sh." >&2
+  echo "skillshare not found; install it from Brewfile." >&2
   exit 1
 fi
 

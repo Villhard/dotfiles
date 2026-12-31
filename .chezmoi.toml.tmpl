@@ -1,12 +1,16 @@
-{{- $isCI := env "CI" | not | not -}}
-{{- $personal := false -}}
-{{- if not $isCI -}}
-{{-   $personal = promptBoolOnce . "personal" "Clone personal private repos (agent-harness, notes)" false -}}
+{{- if ne .chezmoi.os "darwin" -}}
+{{- fail "These dotfiles require macOS." -}}
 {{- end -}}
+{{- $personal := promptBoolOnce . "personal" "Clone personal private repos (agent-harness, notes)" false -}}
 
 [add]
   secrets = "error"
 
 [data]
-  ci = {{ $isCI }}
   personal = {{ $personal }}
+{{- if and $personal (or (get . "githubHTTPS") (eq (env "DOTFILES_GITHUB_HTTPS") "true")) }}
+  githubHTTPS = true
+
+[scriptEnv]
+  DOTFILES_GITHUB_HTTPS = "true"
+{{- end }}

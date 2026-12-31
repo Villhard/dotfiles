@@ -1,3 +1,6 @@
+{{- if ne .chezmoi.os "darwin" -}}
+{{- fail "These dotfiles require macOS." -}}
+{{- end -}}
 README.md
 Brewfile
 .gitleaks.toml
@@ -8,12 +11,9 @@ scripts
 scripts/**
 tests
 tests/**
-vps-setup.sh
 {{- if not .personal }}
-30-skillshare-sync.sh
-{{- end }}
-{{- if or .ci (not .personal) (ne .chezmoi.os "darwin") }}
 15-notes.sh
+30-skillshare-sync.sh
 35-t3cursor.sh
 41-time-machine.sh
 .local/bin/search_notes
@@ -22,27 +22,4 @@ Library/Application Support/T3Cursor
 Library/Application Support/T3Cursor/**
 Library/LaunchAgents/com.willhard.restic-backup.plist
 50-restic-launchagent.sh
-{{- end }}
-{{- if ne .chezmoi.os "darwin" }}
-Library
-Library/**
-.zshrc
-.zprofile
-.zshenv
-.p10k.zsh
-.config/ghostty
-.config/ghostty/**
-.cua-driver
-.cua-driver/**
-.gemini/config/mcp_config.json
-.t3/userdata/client-settings.json
-.t3/userdata/keybindings.json
-.local/bin/backup-mac
-.local/bin/colab-llm
-.local/bin/colab-safety-stop
-.local/bin/dotfiles-doctor
-.local/bin/local-model
-.local/bin/secrets-sync
-10-brew-bundle.sh
-40-macos-defaults.sh
 {{- end }}

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,6 @@ REPO = Path(__file__).resolve().parents[1]
 SETTINGS_TEMPLATE = REPO / "private_dot_t3/private_userdata/modify_private_settings.json.tmpl"
 CLIENT_TEMPLATE = REPO / "private_dot_t3/private_userdata/modify_client-settings.json.tmpl"
 MCP_TEMPLATE = REPO / "dot_gemini/config/modify_private_mcp_config.json.tmpl"
-TEST_HOME = "/tmp/agent-modifiers-home"
 
 EXPECTED_MANAGED = {
     "favorites": [
@@ -96,15 +96,6 @@ RICH_MCP = {
 }
 
 
-def render_script(template_path, destination):
-    source = template_path.read_text(encoding="utf-8")
-    rendered = source.replace("{{ .chezmoi.homeDir }}", TEST_HOME)
-    if "{{" in rendered or "}}" in rendered:
-        raise AssertionError(f"unrendered template markup in {template_path}")
-    destination.write_text(rendered, encoding="utf-8")
-    return destination
-
-
 class ModifierTestCase(unittest.TestCase):
     script = None
 
@@ -112,11 +103,18 @@ class ModifierTestCase(unittest.TestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.script = render_script(cls.template, Path(tmp.name) / cls.script_name)
+        cls.home = Path(tmp.name).resolve()
+        cls.env = {"HOME": str(cls.home), "PATH": os.environ["PATH"]}
+        cls.script = cls.home / cls.script_name
+        cls.script.write_bytes(subprocess.check_output(
+            ["chezmoi", "execute-template", "--no-tty", "--source", REPO, "--file", cls.template],
+            env=cls.env,
+        ))
 
     def run_modifier(self, payload):
         return subprocess.run(
             [sys.executable, "-B", str(self.script)],
+            env=self.env,
             input=payload,
             capture_output=True,
             text=True,
@@ -259,7 +257,7 @@ class McpModifierTest(ModifierTestCase):
 
     @property
     def expected_command(self):
-        return f"{TEST_HOME}/.local/bin/cua-driver"
+        return str(self.home / ".local/bin/cua-driver")
 
     def test_empty_input_creates_cua_driver(self):
         result = self.run_modifier("")
