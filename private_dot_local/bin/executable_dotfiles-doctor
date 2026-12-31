@@ -176,13 +176,15 @@ mono_args=(--check)
 if [[ "$personal" == false ]]; then mono_args+=(--skip-vault); fi
 if [[ ! -f "$MONO_SCRIPT" ]]; then
   warn "mono-theme script missing ($MONO_SCRIPT)"
+elif ! prefix=$(brew --prefix 2>/dev/null) || [[ ! -x "$prefix/bin/python3" ]]; then
+  warn "mono-theme requires Homebrew Python (brew install python)"
 else
   rc=0
-  python3 "$MONO_SCRIPT" "${mono_args[@]}" >/dev/null 2>&1 || rc=$?
+  "$prefix/bin/python3" "$MONO_SCRIPT" "${mono_args[@]}" >/dev/null 2>&1 || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     ok "all theme targets match palette.toml"
   else
-    warn "mono-theme drift detected or check failed (exit $rc; inspect: python3 ~/.config/mono-theme/mono.py ${mono_args[*]})"
+    warn "mono-theme drift detected or check failed (exit $rc; inspect: $prefix/bin/python3 ~/.config/mono-theme/mono.py ${mono_args[*]})"
   fi
 fi
 

@@ -140,7 +140,17 @@ SH
 
 cat > "$FAKE_BIN/brew" <<'SH'
 #!/usr/bin/env bash
+if [[ "$1" == --prefix ]]; then echo "$HOME/homebrew"; fi
 exit 0
+SH
+
+# Simulate a system Python that cannot run the theme generator.
+mkdir -p "$TEST_HOME/homebrew/bin"
+ln -s "$(command -v python3)" "$TEST_HOME/homebrew/bin/python3"
+cat > "$FAKE_BIN/python3" <<'SH'
+#!/bin/sh
+case "$1" in */mono.py) exit 42 ;; esac
+exec "$HOME/homebrew/bin/python3" "$@"
 SH
 
 cat > "$FAKE_BIN/gitleaks" <<'SH'

@@ -36,7 +36,7 @@ start_suite() {
 
 start_suite hooks bash tests/gitleaks-hooks.sh
 start_suite doctor bash tests/dotfiles-doctor.sh
-start_suite python python3 -B -m unittest discover -s tests -v
+start_suite python "$(brew --prefix)/bin/python3" -B -m unittest discover -s tests -v
 
 failed=0
 for i in "${!pids[@]}"; do
