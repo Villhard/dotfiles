@@ -72,7 +72,7 @@ chezmoi verify "$HOME/.config/ghostty/config"
 
 - **Ключи.** После входа в Bitwarden запусти `secrets-sync`. Команда обновляет файлы в `~/.config/secrets/` с правами `0600` и убирает только ранее управляемые ключи. Для нового окружения перезапусти нужные процессы.
 - **T3Cursor.** Утилита скрывает указатель при вводе в T3 Code. Разреши мониторинг ввода для `~/Applications/T3Cursor.app`, затем выполни `t3cursor restart` и `t3cursor check`. Для пересборки служит `t3cursor build && t3cursor install`, для удаления приложения и его автозапуска — `t3cursor uninstall`.
-- **Агенты.** Для Neon запусти `bash "$(chezmoi source-path)/scripts/install-agy.sh"` и `agy login`. Есть [отдельный установщик CLI](scripts/executable_setup-agent-cli.sh) для машины, где нужны только команды. Внешние MCP для CuaDriver, Dictator и локального поиска заметок устанавливаются отдельно.
+- **Агенты.** Для Neon запусти `bash "$(chezmoi source-path)/scripts/install-agy.sh"` и `agy login`, для BB — `bash "$(chezmoi source-path)/scripts/install-bb.sh"`. Есть [отдельный установщик CLI](scripts/executable_setup-agent-cli.sh) для машины, где нужны только команды. Внешние MCP для CuaDriver, Dictator и локального поиска заметок устанавливаются отдельно.
 - **Colab.** Команда `colab` доступна в обоих профилях. Только личный профиль добавляет `colab-llm`, `colab-safety-stop` и провайдер Colab в OpenCode. Для `colab-llm models` нужен локальный каталог моделей `~/.config/colab-llm/catalog.json`. Dotfiles его не устанавливают.
 - **Программы.** Проверь раскладку, Caps Lock, разрешения macOS и вход в аккаунты. Для Poetry команда `poetry config virtualenvs.in-project` должна вернуть `true`.
 

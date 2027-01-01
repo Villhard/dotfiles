@@ -9,6 +9,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/executable_setup-agent-cli.sh"
 AGY_SCRIPT = SCRIPT.with_name("install-agy.sh")
+BB_SCRIPT = SCRIPT.with_name("install-bb.sh")
 
 
 class InstallerPlatformTest(unittest.TestCase):
@@ -20,7 +21,7 @@ class InstallerPlatformTest(unittest.TestCase):
                 body = "echo Linux" if name == "uname" else 'echo called >> "$HOME/actions"'
                 command.write_text("#!/bin/sh\n" + body + "\n")
                 command.chmod(0o755)
-            for script in (SCRIPT, AGY_SCRIPT):
+            for script in (SCRIPT, AGY_SCRIPT, BB_SCRIPT):
                 with self.subTest(script=script.name):
                     result = subprocess.run(
                         ["/bin/bash", script], cwd=home, capture_output=True, text=True, timeout=5,
@@ -136,3 +137,57 @@ SH
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Refusing to overwrite", result.stderr)
         self.assertEqual(self.agy.read_text(), "partial download")
+
+
+class BbInstallTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.apps = self.home / "Applications"
+        self.tools = self.home / "tools"
+        self.tools.mkdir()
+        for name in ("bash", "chmod", "dirname", "head", "ln", "mkdir", "mktemp", "mv", "readlink", "rm", "uname"):
+            (self.tools / name).symlink_to(shutil.which(name))
+        self.bb = self.home / ".local/bin/bb"
+        self.bb.parent.mkdir(parents=True)
+
+    def install(self, version="0.52.1"):
+        return subprocess.run(
+            ["/bin/bash", BB_SCRIPT], cwd=self.home, text=True, capture_output=True, timeout=10,
+            env={"HOME": str(self.home), "BB_APPS_DIR": str(self.apps), "BB_VERSION": version,
+                 "TMPDIR": str(self.home), "PATH": f"{self.bb.parent}:{self.tools}"},
+        )
+
+    def test_installs_app_and_cli_link_and_skips_repeat_download(self):
+        curl = self.tools / "curl"
+        curl.write_text('#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi\n  shift\ndone\n: > "$out"\n')
+        curl.chmod(0o755)
+        ditto = self.tools / "ditto"
+        ditto.write_text(
+            '#!/bin/sh\n'
+            'dest="$4"\n'
+            'cli="$dest/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/dist/bb.js"\n'
+            'mkdir -p "$(dirname "$cli")"\n'
+            'printf "#!/bin/sh\\necho 0.52.1\\n" > "$cli"\n'
+            'chmod +x "$cli"\n'
+        )
+        ditto.chmod(0o755)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = self.apps / "bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/dist/bb.js"
+        self.assertTrue(self.bb.is_symlink())
+        self.assertEqual(Path(os.readlink(self.bb)), expected)
+        self.assertTrue(os.access(self.bb, os.X_OK))
+        curl.unlink()
+        ditto.unlink()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refuses_to_replace_existing_link_or_file(self):
+        self.bb.symlink_to(self.home / "missing")
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to overwrite", result.stderr)
+        self.assertTrue(self.bb.is_symlink())
+        self.assertFalse(self.bb.exists())
