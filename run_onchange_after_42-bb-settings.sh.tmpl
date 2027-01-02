@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Settings hash: {{ include "scripts/bb-settings.sh" | sha256sum }}
+set -euo pipefail
+
+exec bash "$CHEZMOI_SOURCE_DIR/scripts/bb-settings.sh" --apply

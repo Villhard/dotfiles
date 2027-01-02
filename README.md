@@ -39,7 +39,7 @@ chezmoi verify "$HOME/.config/ghostty/config"
 | Zsh, PATH, редактор и приглашение | [zshenv](dot_zshenv), [zprofile](dot_zprofile), [zshrc](private_dot_zshrc), [Powerlevel10k](dot_p10k.zsh) |
 | Git, терминал и CLI | [gitconfig](dot_gitconfig.tmpl), [dot_config/](dot_config/) |
 | Клавиатура, Dock, Finder | [macos-settings.sh](scripts/macos-settings.sh) |
-| T3 Code, Codex, Gemini, OpenCode | [T3](private_dot_t3/private_userdata/), [Codex](dot_codex/), [Gemini](dot_gemini/config/), [OpenCode](dot_config/opencode/) |
+| BB, T3 Code, Codex, Gemini, OpenCode | [BB](scripts/bb-settings.sh), [T3](private_dot_t3/private_userdata/), [Codex](dot_codex/), [Gemini](dot_gemini/config/), [OpenCode](dot_config/opencode/) |
 | Программы и команды | [Brewfile](Brewfile), [локальные утилиты](private_dot_local/bin/) |
 
 Для системных настроек выполни `bash "$(chezmoi source-path)/scripts/macos-settings.sh" --check`. Флаг `--apply` записывает только отличающиеся значения. Если Finder показывает прежние настройки, дождись окончания копирования файлов и перезапусти Finder.

@@ -30,6 +30,7 @@ EXPECTED_MANAGED = {
         "model": "subq/subq-savant-latest",
     },
     "idleCompaction": "onReturn",
+    "defaultTheme": "mono",
     "requireConnectDeviceApproval": True,
     "sidebarAutoSettleKeepPullRequests": True,
     "providerInstances": {
